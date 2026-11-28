@@ -98,6 +98,17 @@ class JournalServiceTest {
     }
 
     @Test
+    void sortsJournalsWithNullLatestUpdatedAtAfterDatedJournals() {
+        var now = OffsetDateTime.now();
+        var undated = journal("S1", "Alpha Economics", 10, 10, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 2018, 2024, null);
+        var dated = journal("S2", "Beta Finance", 4, 2, 1, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 2020, 2025, now);
+        var service = new JournalService(new StubStore(Map.of("S1", undated, "S2", dated), Map.of(), Map.of()), "dataset_20241125");
+
+        var byUpdated = service.directory(new JournalFilter(null, JournalFilter.Mode.ALL, JournalFilter.Sort.UPDATED_DESC), 0, 10);
+        assertThat(byUpdated.items()).extracting(JournalSummary::sourceId).containsExactly("S2", "S1");
+    }
+
+    @Test
     void fallsBackToEmptyOverviewWhenStoreReturnsEmpty() {
         var service = new JournalService(new StubStore(Map.of(), Map.of(), Map.of()), "dataset_20241125");
         var dir = service.directory(new JournalFilter(null, null, null), 0, 10);

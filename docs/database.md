@@ -11,7 +11,7 @@
 | 因果事实与发布控制表 | 默认同 `widi_chengyan` schema | 遵循 [ADR 0002](adr/0002-causal-fact-write-boundary.md) 原地共享读写，可通过 `CAUSAL_DB_*`（或 `PAPERFLOW_CAUSAL_JDBC_URL`）覆盖为独立数据源。表结构由独立脚本按 schema owner 维护，应用运行时不执行 DDL。 |
 | OpenAlex 快照 | 同一数据库的 `dataset_20241125` schema | SQL 显式带 schema 名执行只读 `SELECT`。`PAPERFLOW_OPENALEX_SCHEMA` 优先于 `OPENALEX_DB_SCHEMA`，配置校验 schema 名为小写 PostgreSQL 标识符。 |
 
-v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` 增加审计事件表；`V3` 扩展用户资料、角色与凭据版本；`V4` 引入内置与自定义角色表及外键；`V5` 增加论文处理记录索引；`V6` 扩展因果权限并新增因果抽取控制表与预聚合读模型；`V7` 按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md) 将历史论文全量收口至 `v2_paper`、改指 `block`/`text_file` 外键、原地复用 `work*` 4 表并移除 `v2_openalex_work`、`v2_openalex_work_topic` 与 `source` 表；`V8` 按 [ADR 0005](adr/0005-client-host-and-external-capability-engines.md) 扩展 `RESEARCHER` 内置角色与 `CLIENT_ACCESS` 权限，并建立客户端引文标注任务与事件表。[V1 迁移](../backend/src/main/resources/db/migration/V1__paperflow_v2.sql) · [V6 迁移](../backend/src/main/resources/db/migration/V6__causal_workspace.sql) · [V7 迁移](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [V8 迁移](../backend/src/main/resources/db/migration/V8__client_workspace.sql) · [因果库 DDL](../backend/src/main/resources/db/causal/V1__causal_facts_and_receipts.sql)
+v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` 增加审计事件表；`V3` 扩展用户资料、角色与凭据版本；`V4` 引入内置与自定义角色表及外键；`V5` 增加论文处理记录索引；`V6` 扩展因果权限并新增因果抽取控制表与预聚合读模型；`V7` 按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md) 将历史论文全量收口至 `v2_paper`、改指 `block`/`text_file` 外键、原地复用 `work*` 4 表并移除 `v2_openalex_work`、`v2_openalex_work_topic` 与 `source` 表；`V8` 按 [ADR 0005](adr/0005-client-host-and-external-capability-engines.md) 扩展 `RESEARCHER` 内置角色与 `CLIENT_ACCESS` 权限，并建立客户端引文标注任务与事件表；`V9`–`V12` 补充因果审核状态、运行时配置与期刊/因果索引；`V13` 允许历史论文的 `v2_paper.updated_at` 为空并将 `V7` 回填的无原始时间戳未改写记录还原为 `NULL`。[V1 迁移](../backend/src/main/resources/db/migration/V1__paperflow_v2.sql) · [V6 迁移](../backend/src/main/resources/db/migration/V6__causal_workspace.sql) · [V7 迁移](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [V8 迁移](../backend/src/main/resources/db/migration/V8__client_workspace.sql) · [V13 迁移](../backend/src/main/resources/db/migration/V13__restore_legacy_paper_timestamps.sql) · [因果库 DDL](../backend/src/main/resources/db/causal/V1__causal_facts_and_receipts.sql)
 
 ## 当前数据库对象总览
 
@@ -102,7 +102,8 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `latest_parse_id` | `uuid`，复合外键 | 当前原件最近一次完成的解析产物 ID。 |
 | `published_parse_id` | `uuid`，复合外键 | 当前已发布新版全文对应的解析产物 ID。 |
 | `legacy_status` | `varchar(20)`，允许值见下 | `V7` 新增；保存历史论文在 `file_revision = 0` 时从旧状态推导出的基线状态（`PUBLISHED` / `READY` / `FAILED` / `UNSUPPORTED` / `UNPROCESSED`）。 |
-| `created_at`、`updated_at` | `timestamptz`，必填 | 登记与最近变更时间。 |
+| `created_at` | `timestamptz`，必填 | 登记时间。 |
+| `updated_at` | `timestamptz`，非历史论文必填 | 最近变更时间；无原始时间戳且未在 v2 修改过的历史论文为 `NULL`，按默认倒序排在末尾。 |
 
 约束与索引：`legacy = false` 的行受 64 位十六进制 ID、正修订号及非空核心书目校验约束；`latest_parse_id` 与 `published_parse_id` 均以 `(parse_id, paper_id, file_revision)` 引用 `v2_parse_artifact`。索引包括 `v2_paper_source_year (source_id, publication_year, paper_id)`、非空 `doi` 索引 `v2_paper_normalized_doi` 与非空 `matched_work_id` 唯一索引 `v2_paper_matched_work`。[论文查询与写入](../backend/src/main/resources/mapper/PaperMapper.xml) · [论文模型](../backend/src/main/java/com/paperflow/paper/model/PaperMetadata.java)
 
