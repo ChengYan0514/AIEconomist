@@ -1,7 +1,7 @@
 import { ArrowLeft, Plus, Shield } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { api, ApiError, errorMessage, rolePath, useQuery } from "./api"
-import { Empty, Loading, Modal, Notice } from "./components/shared"
+import { Empty, Loading, Modal, Notice, StatusBadge, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import type { Permission } from "./permissions"
@@ -13,6 +13,7 @@ type PermissionGroup = { label: string; permissions: { code: Permission; label: 
 export type RoleCatalog = { items: RoleSummary[]; permissionGroups: PermissionGroup[] }
 
 export function Roles({ id, editing }: { id?: string; editing: boolean }) {
+  const [density] = useTableDensity()
   const catalog = useQuery<RoleCatalog>("/roles")
   const role = useQuery<RoleDetail>(id ? rolePath(id) : null)
   const failure = catalog.error ?? role.error
@@ -36,7 +37,7 @@ export function Roles({ id, editing }: { id?: string; editing: boolean }) {
         <span className="muted text-sm tabular-nums">共 {catalog.data.items.length} 个角色</span>
       </div>
       <div className="table-scroll" tabIndex={0} role="region" aria-label="角色列表表格">
-        <table className="data-table role-table">
+        <table className="data-table role-table" data-density={density}>
           <thead><tr><th scope="col">角色</th><th scope="col">类型</th><th scope="col">说明</th><th scope="col">已分配用户</th></tr></thead>
           <tbody>{catalog.data.items.map((item) => <tr key={item.id}>
             <td className="title-cell"><a href={rolePath(item.id)}>{item.name}</a></td>
@@ -91,9 +92,7 @@ function RoleDetails({ role, groups }: { role: RoleDetail; groups: PermissionGro
             <tbody>{role.members.map((member) => <tr key={member.username}>
               <td className="title-cell"><a href={"/users?q=" + encodeURIComponent(member.username)}>{member.displayName}</a></td>
               <td className="mono muted">{member.username}</td>
-              <td><span className={"status-chip status-" + (member.status === "ACTIVE" ? "green" : "neutral")}>
-                <span className="status-dot" aria-hidden="true" />{member.status === "ACTIVE" ? "启用" : "停用"}
-              </span></td>
+              <td><StatusBadge tone={member.status === "ACTIVE" ? "success" : "neutral"} label={member.status === "ACTIVE" ? "启用" : "停用"} /></td>
             </tr>)}</tbody>
           </table>
         </div>

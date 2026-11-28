@@ -1,7 +1,7 @@
 import { CalendarRange, Database, Search } from "lucide-react"
 import { useEffect, useState, type FormEvent } from "react"
 import { api, errorMessage, jobPath, params, useQuery } from "./api"
-import { Empty, Loading, Notice } from "./components/shared"
+import { Empty, Loading, Notice, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import { navigate, useLocation } from "./router"
@@ -15,6 +15,7 @@ export function OpenAlex() {
   const [source, setSource] = useState<Source>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [density] = useTableDensity()
   const result = useQuery<Source[]>("/sources" + params({ q: term }))
 
   useEffect(() => {
@@ -59,7 +60,7 @@ export function OpenAlex() {
         </form>
         {result.error ? <div className="p-4"><Notice error>{result.error.message}</Notice></div> : !result.data ? <Loading /> :
           result.data.length === 0 ? <Empty title="没有找到出版来源">可以尝试输入完整的 OpenAlex 来源 ID。</Empty> :
-            <div className="table-scroll"><table className="data-table"><thead><tr><th>来源名称</th><th>OpenAlex ID</th><th>操作</th></tr></thead>
+            <div className="table-scroll"><table className="data-table" data-density={density}><thead><tr><th>来源名称</th><th>OpenAlex ID</th><th>操作</th></tr></thead>
               <tbody>{result.data.map((item) => {
                 const active = source?.sourceId === item.sourceId
                 return <tr key={item.sourceId} className={active ? "row-selected" : ""}>

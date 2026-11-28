@@ -1,11 +1,11 @@
-import { Archive, ArrowLeft, BookOpen, Check, ClipboardList, Copy, Database, Download, ExternalLink, FileText, ListTree, Network, Pencil, Play, RotateCcw, ScanText, Sparkles, UploadCloud } from "lucide-react"
+import { Archive, ArrowLeft, BookOpen, ClipboardList, Database, Download, ExternalLink, FileText, ListTree, Network, Pencil, RotateCcw, ScanText, Sparkles, UploadCloud } from "lucide-react"
 import { useState } from "react"
 import { api, dateLabel, errorMessage, jobPath, paperPath, params, useQuery } from "../api"
-import { extractionEntryHref, paperClaimsPath, type CausalPaperSummary, type PaperCausalStatusInfo, type RunReviewDraft } from "../causal/types"
+import { paperClaimsPath, type CausalPaperSummary, type PaperCausalStatusInfo, type RunReviewDraft } from "../causal/types"
 import { ReviewWorkbenchModal } from "../causal/review-workbench"
-import { Chip, Empty, JobChip, Loading, Modal, Notice, Pagination, jobKinds } from "../components/shared"
+import { Chip, CopyButton, Empty, isUnparsedPaperTitle, JobChip, Loading, Modal, Notice, Pagination, StatusBadge, jobKinds, useTableDensity } from "../components/shared"
 import { Button } from "../components/ui/button"
-import { SectionHeader } from "../components/workspace"
+import { PageHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
 import { navigate } from "../router"
 import type { Job, JobKind, Page, Paper, PaperBlock, PaperJobRecord } from "../types"
@@ -53,8 +53,9 @@ export function PaperDetail({ id }: { id: string }) {
   }
   const canPublish = paper.status === "READY" || (paper.latestParseId && paper.latestParseId !== paper.publishedParseId)
   const safeUrl = paper.url && /^https?:\/\//i.test(paper.url) ? paper.url : null
+  const displayTitle = isUnparsedPaperTitle(paper.title, paper.paperId) ? "标题待解析" : paper.title!
   return <>
-    <SectionHeader editorial title={paper.title || paper.paperId} description={paper.authors?.replaceAll(";", " · ") || "作者未登记"}
+    <PageHeader editorial title={displayTitle} description={paper.authors?.replaceAll(";", " · ") || "作者未登记"}
       back={<div className="flex flex-wrap items-center gap-x-4">
         <a href="/papers" className="back-link"><ArrowLeft size={14} aria-hidden="true" />返回论文库</a>
         {paper.sourceId && <a href={"/journals" + params({ journal: paper.sourceId })} className="back-link">查看所属期刊</a>}
@@ -211,9 +212,8 @@ function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: bool
 
     {status === "EXTRACTING" && (
       <div>
-        <div className="status-chip status-blue mb-2">
-          <span className="status-dot" aria-hidden="true" />
-          LLM 抽取因果知识中...
+        <div className="mb-2">
+          <StatusBadge tone="processing" label="LLM 抽取因果知识中..." pulse />
         </div>
         <p className="muted text-sm leading-relaxed">
           正在调用大模型进行因果声明抽取与分析，请稍候...
@@ -223,9 +223,8 @@ function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: bool
 
     {status === "PENDING_REVIEW" && (
       <div>
-        <div className="status-chip status-amber mb-2">
-          <span className="status-dot" aria-hidden="true" />
-          抽取完成待人工审核
+        <div className="mb-2">
+          <StatusBadge tone="warning" label="抽取完成待人工审核" />
         </div>
         <p className="muted text-sm leading-relaxed mb-3">
           模型已完成阶段抽取，等待人工审核确认后入库。
@@ -242,12 +241,11 @@ function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: bool
 
     {status === "FAILED" && (
       <div>
-        <div className="status-chip status-red mb-2">
-          <span className="status-dot" aria-hidden="true" />
-          抽取失败
+        <div className="mb-2">
+          <StatusBadge tone="error" label="抽取失败" />
         </div>
         {cInfo?.causalLog && (
-          <div className="p-2 bg-red-50 text-red-700 text-xs rounded border border-red-200 mb-3 font-mono break-all">
+          <div className="log-box is-error mb-3">
             {cInfo.causalLog}
           </div>
         )}
@@ -263,9 +261,8 @@ function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: bool
 
     {status === "EXTRACTED_NO_CAUSAL" && (
       <div>
-        <div className="status-chip status-neutral mb-2">
-          <span className="status-dot" aria-hidden="true" />
-          已抽取（无因果）
+        <div className="mb-2">
+          <StatusBadge tone="neutral" label="已抽取（无因果）" />
         </div>
         <p className="muted text-sm leading-relaxed mb-3">
           模型已完成抽取分析，未从该论文中提取出有效的因果声明。
@@ -321,22 +318,9 @@ function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: bool
   </section>
 }
 
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
-    } catch {}
-  }
-  return <button type="button" className="copy-icon-btn" aria-label={label} title={copied ? "已复制" : label} onClick={copy}>
-    {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-  </button>
-}
-
 function PaperHistory({ path, legacy }: { path: string; legacy: boolean }) {
   const [page, setPage] = useState(0)
+  const [density] = useTableDensity()
   const size = 20
   const query = path + "/jobs" + params({ page, size })
   const result = useQuery<Page<PaperJobRecord>>(query)
@@ -349,7 +333,7 @@ function PaperHistory({ path, legacy }: { path: string; legacy: boolean }) {
 
   return <>
     <div className="table-scroll" tabIndex={0} role="region" aria-label="论文处理记录">
-      <table className="data-table"><thead><tr>
+      <table className="data-table" data-density={density}><thead><tr>
         <th scope="col">任务</th><th scope="col">提交时间</th><th scope="col">状态</th><th scope="col">结果</th>
       </tr></thead>
         <tbody>{result.data.items.map((record) => <tr key={`${record.jobId}-${record.sequence}`}>

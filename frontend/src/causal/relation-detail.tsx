@@ -1,11 +1,13 @@
 import { ArrowLeft } from "lucide-react"
 import { ApiError, useQuery } from "../api"
 import { Empty, Loading, Notice } from "../components/shared"
+import { useTheme } from "../components/theme"
 import { SectionHeader } from "../components/workspace"
 import { EvidenceTable, SignBadge, signColor, TooltipText } from "./components"
 import { variablePath, type CausalEdgeDetail } from "./types"
 
 export function CausalRelationDetailPage({ cause, effect, claimId }: { cause?: string; effect?: string; claimId?: string }) {
+  const { resolved: theme } = useTheme()
   const path = claimId
     ? "/causal/relations/" + encodeURIComponent(claimId)
     : cause && effect
@@ -38,10 +40,10 @@ export function CausalRelationDetailPage({ cause, effect, claimId }: { cause?: s
             <SignBadge value={detail.edge.dominantSignCategory} />
           </div>
           <div className="causal-ratio-bar" role="img" aria-label={`负向 ${neg}，正向 ${pos}，不显著 ${nul}，混合 ${mix}`}>
-            {pos > 0 && <span style={{ width: `${(pos / total) * 100}%`, background: signColor("positive") }} />}
-            {neg > 0 && <span style={{ width: `${(neg / total) * 100}%`, background: signColor("negative") }} />}
-            {nul > 0 && <span style={{ width: `${(nul / total) * 100}%`, background: signColor("null") }} />}
-            {mix > 0 && <span style={{ width: `${(mix / total) * 100}%`, background: signColor("mixed") }} />}
+            {pos > 0 && <span style={{ width: `${(pos / total) * 100}%`, background: signColor("positive", theme) }} />}
+            {neg > 0 && <span style={{ width: `${(neg / total) * 100}%`, background: signColor("negative", theme) }} />}
+            {nul > 0 && <span style={{ width: `${(nul / total) * 100}%`, background: signColor("null", theme) }} />}
+            {mix > 0 && <span style={{ width: `${(mix / total) * 100}%`, background: signColor("mixed", theme) }} />}
           </div>
           <div className="causal-ratio-legend">
             <span>负向 <strong>{neg}</strong> 条</span>

@@ -1,7 +1,7 @@
 import { ArrowUpDown, Network, Search } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useQuery } from "../api"
-import { Empty, Loading, Notice, Pagination } from "../components/shared"
+import { Empty, Loading, Notice, Pagination, TableDensityControl, useTableDensity } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { SectionHeader } from "../components/workspace"
 import {
@@ -19,6 +19,7 @@ export function CausalFieldsPage() {
   const [sortBy, setSortBy] = useState<SortField>("claimRecordCount")
   const [sortAsc, setSortAsc] = useState(false)
   const [page, setPage] = useState(0)
+  const [density, setDensity] = useTableDensity()
   const pageSize = 20
 
   const filtered = useMemo(() => {
@@ -121,11 +122,12 @@ export function CausalFieldsPage() {
               <input className="field" type="search" aria-label="筛选主题" placeholder="筛选主题"
                 value={topicQuery} onChange={(e) => { setTopicQuery(e.target.value); setPage(0) }} />
             </label>
+            <TableDensityControl value={density} onChange={setDensity} />
           </div>
         </div>
-        {pageRows.length === 0 ? <Empty title="没有匹配的子领域或主题" /> : <>
+        {pageRows.length === 0 ? <Empty variant="search" title="没有匹配的子领域或主题" /> : <>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="领域明细表">
-            <table className="data-table">
+            <table className="data-table" data-density={density}>
               <thead><tr>
                 <th scope="col">子领域</th>
                 <th scope="col">主题</th>

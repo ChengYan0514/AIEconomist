@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent } from "react"
 import { dateLabel, params, useQuery } from "./api"
 import { extractionEntryHref } from "./causal/types"
 import { Drawer } from "./components/drawer"
-import { Empty, Loading, Notice, Pagination } from "./components/shared"
+import { Empty, Loading, Notice, Pagination, TableDensityControl, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import { ProcessPapers } from "./papers/forms"
@@ -42,6 +42,7 @@ export function Journals() {
   const [mode, setMode] = useState<JournalFilterMode>("ALL")
   const [sort, setSort] = useState<JournalSort>("PAPERS_DESC")
   const [view, setView] = useState<"cards" | "table">("cards")
+  const [density, setDensity] = useTableDensity()
   const [page, setPage] = useState(0)
   const [inspecting, setInspecting] = useState<string | null>(() => new URLSearchParams(loc.search).get("journal"))
 
@@ -149,9 +150,12 @@ export function Journals() {
               onClick={() => { setMode(option.value); setPage(0) }}>{option.label}</button>
           ))}
         </div>
-        <div className="panel-tabs" role="group" aria-label="期刊目录视图">
-          <button type="button" aria-pressed={view === "cards"} onClick={() => setView("cards")}><LayoutGrid size={14} aria-hidden="true" />卡片</button>
-          <button type="button" aria-pressed={view === "table"} onClick={() => setView("table")}><List size={14} aria-hidden="true" />列表</button>
+        <div className="panel-bar-tools">
+          {view === "table" && <TableDensityControl value={density} onChange={setDensity} />}
+          <div className="panel-tabs" role="group" aria-label="期刊目录视图">
+            <button type="button" aria-pressed={view === "cards"} onClick={() => setView("cards")}><LayoutGrid size={14} aria-hidden="true" />卡片</button>
+            <button type="button" aria-pressed={view === "table"} onClick={() => setView("table")}><List size={14} aria-hidden="true" />列表</button>
+          </div>
         </div>
       </div>
     </div>
@@ -170,7 +174,7 @@ export function Journals() {
         {result.data && <div className="panel mt-4"><Pagination page={page} size={size} total={result.data.total} change={setPage} /></div>}
       </> : <section className="panel">
         <div className="table-scroll" tabIndex={0} role="region" aria-label="期刊目录表格">
-          <table className="data-table journal-table">
+          <table className="data-table journal-table" data-density={density}>
             <thead><tr>
               <th scope="col">出版来源</th><th scope="col">年份跨度</th><th scope="col">论文数</th>
               <th scope="col">全文发布进度</th><th scope="col">OpenAlex 关联</th><th scope="col">因果抽取进度</th><th scope="col">操作</th>

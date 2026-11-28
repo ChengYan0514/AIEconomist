@@ -1,31 +1,90 @@
-import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, X } from "lucide-react"
-import { useEffect, useId, useRef, useState, type ReactNode } from "react"
+import {
+  AlertCircle, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, LoaderCircle, SearchX, ShieldAlert, X,
+} from "lucide-react"
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { params, useQuery } from "../api"
 import type { Job, JobItemState, JobKind, JobState, PaperStatus, Source } from "../types"
 import { Button } from "./ui/button"
 
+export type StatusTone = "success" | "processing" | "warning" | "error" | "neutral"
+
+const legacyToneMap: Record<string, StatusTone> = {
+  green: "success",
+  blue: "processing",
+  amber: "warning",
+  red: "error",
+  neutral: "neutral",
+  success: "success",
+  processing: "processing",
+  warning: "warning",
+  error: "error",
+}
+
 export const paperLabels: Record<PaperStatus, [string, string]> = {
-  PUBLISHED: ["已发布全文", "green"], READY: ["待导入全文", "amber"], UNPROCESSED: ["待解析", "neutral"],
-  FAILED: ["处理失败", "red"], UNSUPPORTED: ["格式暂不支持解析", "neutral"],
+  PUBLISHED: ["已发布全文", "green"],
+  READY: ["待导入全文", "amber"],
+  UNPROCESSED: ["待解析", "neutral"],
+  FAILED: ["处理失败", "red"],
+  UNSUPPORTED: ["格式暂不支持解析", "neutral"],
 }
 
 export const jobLabels: Record<JobState | JobItemState, [string, string]> = {
-  READY: ["待确认", "blue"], QUEUED: ["排队中", "neutral"], RUNNING: ["处理中", "blue"],
-  SUCCEEDED: ["已完成", "green"], SKIPPED: ["已跳过", "neutral"], FAILED: ["失败", "red"], PARTIAL: ["部分完成", "amber"],
+  READY: ["待确认", "amber"],
+  QUEUED: ["排队中", "warning"],
+  RUNNING: ["处理中", "blue"],
+  SUCCEEDED: ["已完成", "green"],
+  SKIPPED: ["已跳过", "neutral"],
+  FAILED: ["失败", "red"],
+  PARTIAL: ["部分完成", "amber"],
 }
 
 export const jobKinds: Record<JobKind, string> = {
-  ORIGINAL_IMPORT: "原始文件导入", PARSE: "文件解析", PUBLISH: "全文导入", MATCH: "OpenAlex 匹配", METADATA: "OpenAlex 元数据导入",
+  ORIGINAL_IMPORT: "原始文件导入",
+  PARSE: "文件解析",
+  PUBLISH: "全文导入",
+  MATCH: "OpenAlex 匹配",
+  METADATA: "OpenAlex 元数据导入",
 }
 
-export function Chip({ status }: { status: PaperStatus | JobState }) {
+export function StatusBadge({
+  tone,
+  label,
+  pulse,
+  tooltip,
+  icon,
+}: {
+  tone: StatusTone | string
+  label: string
+  pulse?: boolean
+  tooltip?: string
+  icon?: ReactNode
+}) {
+  const tipId = useId()
+  const resolvedTone = legacyToneMap[tone] ?? "neutral"
+  const badge = (
+    <span className={"status-chip status-" + resolvedTone} aria-describedby={tooltip ? tipId : undefined}>
+      {icon ?? <span className={"status-dot" + (pulse ? " is-pulse" : "")} aria-hidden="true" />}
+      {label}
+    </span>
+  )
+  if (!tooltip) return badge
+  return (
+    <span className="causal-tip-wrap" tabIndex={0}>
+      {badge}
+      <span id={tipId} role="tooltip" className="causal-tip-bubble">{tooltip}</span>
+    </span>
+  )
+}
+
+export function Chip({ status, tooltip }: { status: PaperStatus | JobState; tooltip?: string }) {
   const [label, color] = (status in paperLabels ? paperLabels[status as PaperStatus] : jobLabels[status as JobState]) ?? ["待处理", "neutral"]
-  return <span className={"status-chip status-" + color}><span className="status-dot" aria-hidden="true" />{label}</span>
+  const defaultTip = tooltip ?? (status === "FAILED" ? "处理过程出现异常，请点击查看处理记录定位原因" : undefined)
+  return <StatusBadge tone={color} label={label} pulse={status === "RUNNING"} tooltip={defaultTip} />
 }
 
-export function JobChip({ status }: { status: JobState | JobItemState }) {
+export function JobChip({ status, tooltip }: { status: JobState | JobItemState; tooltip?: string }) {
   const [label, color] = jobLabels[status]
-  return <span className={"status-chip status-" + color}><span className="status-dot" aria-hidden="true" />{label}</span>
+  return <StatusBadge tone={color} label={label} pulse={status === "RUNNING"} tooltip={tooltip} />
 }
 
 export function JobProgress({ job }: { job: Job }) {
@@ -36,15 +95,124 @@ export function JobProgress({ job }: { job: Job }) {
 }
 
 export function Loading({ label = "正在加载…" }: { label?: string }) {
-  return <div className="empty-state" role="status"><LoaderCircle size={20} className="animate-spin loading-spinner" /><p>{label}</p></div>
+  return <div className="empty-state" role="status"><LoaderCircle size={18} className="animate-spin loading-spinner" /><p>{label}</p></div>
+}
+
+export function TableSkeleton({ rows = 6, label = "正在加载…" }: { rows?: number; label?: string }) {
+  return <div className="skeleton-table" role="status" aria-label={label}>
+    <span className="sr-only">{label}</span>
+    {Array.from({ length: rows }).map((_, i) => (
+      <div className="skeleton-row" key={i} aria-hidden="true">
+        <div className="grid gap-1.5">
+          <span className="skeleton-block" style={{ height: 14, width: `${72 + (i % 3) * 8}%` }} />
+          <span className="skeleton-block" style={{ height: 11, width: `${38 + (i % 4) * 7}%` }} />
+        </div>
+        <span className="skeleton-block" style={{ height: 13, width: "70%" }} />
+        <span className="skeleton-block" style={{ height: 13, width: "55%" }} />
+        <span className="skeleton-block" style={{ height: 22, width: 76, borderRadius: 999 }} />
+        <span className="skeleton-block" style={{ height: 22, width: 68, borderRadius: 999 }} />
+      </div>
+    ))}
+  </div>
 }
 
 export function Notice({ error, children }: { error?: boolean; children: ReactNode }) {
-  return <div className={"notice " + (error ? "notice-error" : "")} role={error ? "alert" : "status"}><AlertCircle size={16} aria-hidden="true" /><div>{children}</div></div>
+  return <div className={"notice " + (error ? "notice-error" : "")} role={error ? "alert" : "status"}><AlertCircle size={15} aria-hidden="true" /><div>{children}</div></div>
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="empty-state"><span className="empty-icon"><FolderOpen size={20} strokeWidth={1.6} aria-hidden="true" /></span><strong>{title}</strong>{children && <p>{children}</p>}</div>
+export type EmptyVariant = "empty" | "search" | "permission" | "error"
+
+export function Empty({ title, variant = "empty", children }: { title: string; variant?: EmptyVariant; children?: ReactNode }) {
+  const Icon = variant === "search" ? SearchX : variant === "permission" ? ShieldAlert : variant === "error" ? AlertCircle : FolderOpen
+  return <div className={"empty-state" + (variant !== "empty" ? ` is-${variant}` : "")}>
+    <span className="empty-icon"><Icon size={19} strokeWidth={1.6} aria-hidden="true" /></span>
+    <strong>{title}</strong>
+    {children && <p>{children}</p>}
+  </div>
+}
+export const EmptyState = Empty
+
+export type TableDensity = "compact" | "default" | "comfortable"
+const DENSITY_KEY = "aie.table.density"
+const DENSITY_EVENT = "aie:densitychange"
+
+function readTableDensity(): TableDensity {
+  try {
+    const raw = window.localStorage.getItem(DENSITY_KEY)
+    if (raw === "compact" || raw === "default" || raw === "comfortable") return raw
+  } catch {}
+  return "default"
+}
+
+export function useTableDensity(): [TableDensity, (next: TableDensity) => void] {
+  const [density, setDensityState] = useState<TableDensity>(readTableDensity)
+
+  useEffect(() => {
+    function sync() { setDensityState(readTableDensity()) }
+    window.addEventListener(DENSITY_EVENT, sync)
+    window.addEventListener("storage", sync)
+    return () => {
+      window.removeEventListener(DENSITY_EVENT, sync)
+      window.removeEventListener("storage", sync)
+    }
+  }, [])
+
+  const setDensity = useCallback((next: TableDensity) => {
+    setDensityState(next)
+    try { window.localStorage.setItem(DENSITY_KEY, next) } catch {}
+    window.dispatchEvent(new CustomEvent(DENSITY_EVENT, { detail: next }))
+  }, [])
+
+  return [density, setDensity]
+}
+
+const DENSITY_OPTIONS: { value: TableDensity; label: string }[] = [
+  { value: "compact", label: "紧凑" },
+  { value: "default", label: "默认" },
+  { value: "comfortable", label: "舒适" },
+]
+
+export function TableDensityControl({ value, onChange }: { value: TableDensity; onChange: (next: TableDensity) => void }) {
+  return <div className="density-control" role="group" aria-label="表格密度">
+    {DENSITY_OPTIONS.map((opt) => (
+      <button key={opt.value} type="button" aria-pressed={value === opt.value} onClick={() => onChange(opt.value)}>
+        {opt.label}
+      </button>
+    ))}
+  </div>
+}
+
+export function isUnparsedPaperTitle(title: string | null | undefined, paperId: string): boolean {
+  const trimmed = title?.trim()
+  if (!trimmed) return true
+  if (trimmed === paperId) return true
+  if (/^[0-9a-f]{32,64}$/i.test(trimmed)) return true
+  return false
+}
+
+export function shortId(id: string, head = 8, tail = 6): string {
+  return id.length > head + tail + 3 ? `${id.slice(0, head)}…${id.slice(-tail)}` : id
+}
+
+export function CopyButton({ value, label, compact }: { value: string; label: string; compact?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  async function copy(event: React.MouseEvent) {
+    event.stopPropagation()
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    } catch {}
+  }
+  return <button
+    type="button"
+    className={compact ? "paper-id-copy" : "copy-icon-btn"}
+    aria-label={label}
+    title={copied ? "已复制" : label}
+    onClick={copy}
+  >
+    {copied ? <Check size={compact ? 11 : 13} aria-hidden="true" /> : <Copy size={compact ? 11 : 13} aria-hidden="true" />}
+  </button>
 }
 
 export function Pagination({ page, size, total, change }: { page: number; size: number; total: number; change: (next: number) => void }) {

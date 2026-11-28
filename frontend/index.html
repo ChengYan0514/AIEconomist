@@ -1,11 +1,27 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light" data-theme-preference="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#F7F5F0" />
+    <meta name="theme-color" content="#F7F8FA" />
     <meta name="description" content="AI Economist 经济学文献语料与结构化全文管理工作台" />
     <title>AI Economist · 文献数据工作台</title>
+    <script>
+      ;(function () {
+        try {
+          var pref = window.localStorage.getItem("aie.theme")
+          if (pref !== "light" && pref !== "dark" && pref !== "system") pref = "light"
+          var dark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+          var resolved = dark ? "dark" : "light"
+          var root = document.documentElement
+          root.dataset.theme = resolved
+          root.dataset.themePreference = pref
+          root.style.colorScheme = resolved
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) meta.setAttribute("content", resolved === "dark" ? "#101318" : "#F7F8FA")
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

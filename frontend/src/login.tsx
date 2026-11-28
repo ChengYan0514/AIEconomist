@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react"
 import { api, errorMessage } from "./api"
 import { PasswordForm } from "./components/password"
 import { Notice } from "./components/shared"
+import { ThemeToggle } from "./components/theme"
 import { Button } from "./components/ui/button"
 import { Brand } from "./components/workspace"
 import { hasAdminPermission, type Session } from "./permissions"
@@ -46,6 +47,7 @@ export function Login({ serviceError }: { serviceError?: string }) {
   const isClient = selected === "client"
 
   return <main className="login-page">
+    <div className="login-theme-corner"><ThemeToggle /></div>
     <section className="login-card panel">
       <div className="login-card-brand"><Brand subtitle={isClient ? "科研工作台" : "文献数据工作台"} /></div>
       <div className="login-card-intro">
@@ -78,6 +80,7 @@ export function Login({ serviceError }: { serviceError?: string }) {
 
 export function FirstPassword({ logout }: { logout: () => void }) {
   return <main className="login-page">
+    <div className="login-theme-corner"><ThemeToggle /></div>
     <section className="login-card panel">
       <div className="login-card-brand"><Brand subtitle="文献数据工作台" /></div>
       <div className="login-card-intro">

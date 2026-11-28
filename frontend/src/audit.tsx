@@ -1,7 +1,7 @@
 import { ArrowUpRight, X } from "lucide-react"
 import { useEffect, useRef, type FormEvent } from "react"
 import { dateLabel, jobPath, paperPath, rolePath, useQuery } from "./api"
-import { Chip, Empty, jobKinds, jobLabels, Loading, Notice, Pagination } from "./components/shared"
+import { Chip, Empty, jobKinds, jobLabels, Loading, Notice, Pagination, StatusBadge, TableDensityControl, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import { roles, usePermissions } from "./permissions"
@@ -140,13 +140,18 @@ function AuditResults({ query, page, selected, open, turn }: {
   open: (id: number, button: HTMLButtonElement) => void; turn: (page: number) => void
 }) {
   const result = useQuery<Page<AuditEvent>>("/audit-events" + (query.size ? "?" + query.toString() : ""))
+  const [density, setDensity] = useTableDensity()
   const items = result.data?.items ?? []
   return <div className="panel">
+    <div className="panel-bar">
+      <strong className="panel-heading">审计事件</strong>
+      <TableDensityControl value={density} onChange={setDensity} />
+    </div>
     {result.loading ? <Loading label="正在读取审计日志…" /> :
       result.error ? <div className="p-5"><Notice error>{result.error.message}</Notice></div> :
         items.length === 0 ? <Empty title="没有找到审计事件" /> :
           <div className="table-scroll" role="region" aria-label="审计事件表格" tabIndex={0}>
-            <table className="data-table audit-table">
+            <table className="data-table audit-table" data-density={density}>
               <thead><tr><th scope="col">时间</th><th scope="col">操作者</th><th scope="col">动作</th><th scope="col">对象</th><th scope="col">结果</th></tr></thead>
               <tbody>{items.map((event) => <tr key={event.eventId} className={String(event.eventId) === selected ? "row-selected" : ""}>
                 <td className="table-date"><time dateTime={event.occurredAt} title={event.occurredAt}>{dateLabel(event.occurredAt)}</time></td>
@@ -166,6 +171,13 @@ function EventDetail({ id, close }: { id: string; close: () => void }) {
   const result = useQuery<AuditDetail>("/audit-events/" + encodeURIComponent(id))
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus() }, [])
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") { event.preventDefault(); close() }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [close])
   const event = result.data
   return <section className="panel audit-detail" aria-labelledby="audit-detail-title">
     <div className="audit-detail-heading">
@@ -231,5 +243,5 @@ function SummaryItem({ name, value }: { name: string; value: AuditDetail["summar
 
 function OutcomeChip({ outcome }: { outcome: Outcome }) {
   const [label, color] = outcomes[outcome]
-  return <span className={"status-chip status-" + color}><span className="status-dot" aria-hidden="true" />{label}</span>
+  return <StatusBadge tone={color} label={label} />
 }

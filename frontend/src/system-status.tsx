@@ -1,6 +1,6 @@
 import { RefreshCw, Server, Settings2 } from "lucide-react"
 import { useQuery } from "./api"
-import { Notice } from "./components/shared"
+import { Notice, StatusBadge, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 
@@ -42,6 +42,7 @@ const checkTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeSt
 
 export function SystemStatus() {
   const { data, error, loading, reload } = useQuery<SystemReport>("/system-status", 8000)
+  const [density] = useTableDensity()
   const results = new Map(data?.checks.map((check) => [check.dependency, check]))
   const lastCheckedAt = data?.checks.reduce<string | null>((latest, { checkedAt }) =>
     checkedAt && (!latest || Date.parse(checkedAt) > Date.parse(latest)) ? checkedAt : latest, null)
@@ -67,15 +68,15 @@ export function SystemStatus() {
         </span>
       </div>
       <div className="table-scroll" role="region" aria-label="依赖状态" tabIndex={0}>
-        <table className="data-table system-status-table" aria-label="依赖检查结果">
+        <table className="data-table system-status-table" data-density={density} aria-label="依赖检查结果">
           <thead><tr><th scope="col">依赖</th><th scope="col">状态</th><th scope="col">检查结果</th><th scope="col">检查时间</th></tr></thead>
           <tbody>{dependencies.map(([dependency, name]) => {
             const result = results.get(dependency)
             const [label, color] = states[result?.state ?? "NOT_CHECKED"]
             return <tr key={dependency}>
               <th scope="row">{name}</th>
-              <td><span className={"status-chip status-" + color}><span className="status-dot" aria-hidden="true" />{label}</span></td>
-              <td>{result?.message ?? "—"}</td>
+              <td><StatusBadge tone={color} label={label} /></td>
+              <td className="mono">{result?.message ?? "—"}</td>
               <td className="table-date">{result?.checkedAt ? <CheckedTime value={result.checkedAt} /> : "—"}</td>
             </tr>
           })}</tbody>

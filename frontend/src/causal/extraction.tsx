@@ -1,7 +1,7 @@
 import { Calculator, Network, Play, RefreshCw, Sparkles } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { api, dateLabel, errorMessage, useQuery } from "../api"
-import { Empty, Loading, Notice, Pagination, SourceField } from "../components/shared"
+import { Empty, Loading, Notice, Pagination, SourceField, StatusBadge, TableDensityControl, useTableDensity } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { SectionHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
@@ -37,10 +37,10 @@ export function BatchStatusChip({ status, zeroClaimPapers = 0, total = 0 }: {
 }) {
   if (status === "SUCCEEDED" && zeroClaimPapers > 0) {
     const label = total > 0 && zeroClaimPapers === total ? "已完成（未抽到关系）" : "已完成（部分论文未抽到关系）"
-    return <span className="status-chip status-amber"><span className="status-dot" aria-hidden="true" />{label}</span>
+    return <StatusBadge tone="warning" label={label} />
   }
   const [label, tone] = BATCH_STATUS[status] ?? [status, "neutral"]
-  return <span className={"status-chip status-" + tone}><span className="status-dot" aria-hidden="true" />{label}</span>
+  return <StatusBadge tone={tone} label={label} pulse={status === "RUNNING"} />
 }
 
 function parsePrefill(search: string) {
@@ -77,6 +77,7 @@ export function CausalExtractionPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [page, setPage] = useState(0)
+  const [density, setDensity] = useTableDensity()
   const size = 20
 
   const batches = useQuery<Page<CausalBatchView>>(`/causal/extractions?page=${page}&size=${size}`)
@@ -154,7 +155,7 @@ export function CausalExtractionPage() {
         <span className="muted text-sm">单任务上限 500 篇 · 先预估确认可执行论文数</span>
       </div>
       <div className="causal-create-body">
-        <div className="causal-create-row">
+        <div className="causal-create-row is-three">
           <label>
             <span>目标范围</span>
             <select className="field" aria-label="目标范围" value={mode} onChange={(e) => setMode(e.target.value as CausalTargetMode)}>
@@ -224,13 +225,16 @@ export function CausalExtractionPage() {
     <section className="panel">
       <div className="panel-bar">
         <strong>因果抽取任务列表</strong>
-        {batches.data && <span className="muted text-sm tabular-nums">共 {batches.data.total.toLocaleString()} 个任务</span>}
+        <div className="panel-bar-tools">
+          {batches.data && <span className="muted text-sm tabular-nums">共 {batches.data.total.toLocaleString()} 个任务</span>}
+          <TableDensityControl value={density} onChange={setDensity} />
+        </div>
       </div>
       {batches.error ? <div className="p-5"><Notice error>{batches.error.message}</Notice></div> :
         !batches.data ? <Loading label="正在加载任务列表…" /> :
           batches.data.items.length === 0 ? <Empty title="暂无因果抽取任务">可在上方创建新任务，或从论文详情、论文库勾选栏与期刊目录发起。</Empty> : <>
             <div className="table-scroll" tabIndex={0} role="region" aria-label="因果抽取任务列表">
-              <table className="data-table">
+              <table className="data-table" data-density={density}>
                 <thead><tr>
                   <th scope="col">任务</th>
                   <th scope="col">状态</th>

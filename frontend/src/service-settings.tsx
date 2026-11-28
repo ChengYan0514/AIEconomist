@@ -267,7 +267,7 @@ export function ServiceSettingsPage() {
             </Button>
           </div>
           <div className="causal-create-body">
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded border" style={{ background: "var(--surface-soft, #f8fafc)" }}>
+            <div className="setting-toggle-row">
               <div>
                 <div className="font-medium text-sm">启用因果抽取功能</div>
                 <div className="text-xs muted mt-0.5">开启后允许在论文库、论文详情与因果抽取中心发起 LLM 因果抽取任务。</div>
@@ -361,7 +361,7 @@ export function ServiceSettingsPage() {
                 </select>
               </label>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded border" style={{ background: "var(--surface-soft, #f8fafc)" }}>
+            <div className="setting-toggle-row">
               <div>
                 <div className="font-medium text-sm flex items-center gap-1.5">
                   <Sliders size={14} aria-hidden="true" />思考模式（默认关闭）
@@ -455,15 +455,15 @@ export function ServiceSettingsPage() {
 function ProbeBanner({ result }: { result?: ProbeResult }) {
   if (!result) return null
   return (
-    <div className={"p-3 rounded border text-sm flex items-start gap-2 " + (result.ok ? "bg-emerald-50 border-emerald-200 text-emerald-900" : "bg-red-50 border-red-200 text-red-900")}>
+    <div className={"probe-banner " + (result.ok ? "is-ok" : "is-error")}>
       {result.ok
-        ? <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-emerald-600" aria-hidden="true" />
-        : <XCircle size={16} className="shrink-0 mt-0.5 text-red-600" aria-hidden="true" />}
+        ? <CheckCircle2 size={16} className="shrink-0 mt-0.5" aria-hidden="true" />
+        : <XCircle size={16} className="shrink-0 mt-0.5" aria-hidden="true" />}
       <div className="min-w-0">
         <div className="font-medium">
-          {result.message}{result.latencyMs > 0 && <span className="ml-2 text-xs opacity-75 tabular-nums">{result.latencyMs} ms</span>}
+          {result.message}{result.latencyMs > 0 && <span className="ml-2 text-xs opacity-75 mono tabular-nums">{result.latencyMs} ms</span>}
         </div>
-        {result.detail && <div className="text-xs mt-1 break-all opacity-90">{result.detail}</div>}
+        {result.detail && <div className="mono text-xs mt-1 break-all opacity-90">{result.detail}</div>}
       </div>
     </div>
   )

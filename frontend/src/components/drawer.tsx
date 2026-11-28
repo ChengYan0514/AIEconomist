@@ -6,13 +6,14 @@ interface DrawerProps {
   title: string
   subtitle?: ReactNode
   headerExtra?: ReactNode
+  tabs?: ReactNode
   footer?: ReactNode
   children: ReactNode
   onClose: () => void
   width?: "md" | "lg"
 }
 
-export function Drawer({ title, subtitle, headerExtra, footer, children, onClose, width = "md" }: DrawerProps) {
+export function Drawer({ title, subtitle, headerExtra, tabs, footer, children, onClose, width = "md" }: DrawerProps) {
   const titleId = useId()
   const closeRef = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -50,6 +51,7 @@ export function Drawer({ title, subtitle, headerExtra, footer, children, onClose
           </Button>
         </div>
       </header>
+      {tabs && <div className="drawer-tabs" role="tablist">{tabs}</div>}
       <div className="drawer-body">{children}</div>
       {footer && <footer className="drawer-footer">{footer}</footer>}
     </aside>

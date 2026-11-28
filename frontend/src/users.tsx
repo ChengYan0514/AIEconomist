@@ -1,7 +1,7 @@
 import { Plus, Search } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { api, errorMessage, params, useQuery } from "./api"
-import { Empty, Loading, Modal, Notice, Pagination } from "./components/shared"
+import { Empty, Loading, Modal, Notice, Pagination, StatusBadge, TableDensityControl, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import type { RoleCatalog, RoleSummary } from "./roles"
@@ -19,6 +19,7 @@ export function Users({ onChange, onPasswordReset }: { onChange: () => void; onP
   const [page, setPage] = useState(0)
   const [editing, setEditing] = useState<User | "new" | null>(null)
   const [managing, setManaging] = useState<UserAction | null>(null)
+  const [density, setDensity] = useTableDensity()
   const result = useQuery<Page<User>>("/users" + params({ ...filters, page, size }))
   const catalog = useQuery<RoleCatalog>("/roles")
   const roles = catalog.data?.items ?? []
@@ -56,19 +57,21 @@ export function Users({ onChange, onPasswordReset }: { onChange: () => void; onP
       <Button type="submit" variant="outline">查询</Button>
     </form>
     <section className="panel">
+      <div className="panel-bar">
+        <strong className="panel-heading">用户列表</strong>
+        <TableDensityControl value={density} onChange={setDensity} />
+      </div>
       {result.loading ? <Loading /> : result.error ?
         <div className="p-5"><Notice error>{result.error.message}</Notice><Button className="mt-3" variant="outline" onClick={result.reload}>重新加载</Button></div> :
         rows.length === 0 ? <Empty title="没有找到用户" /> :
           <div className="table-scroll" role="region" aria-label="用户列表表格" tabIndex={0}>
-            <table className="data-table user-table">
+            <table className="data-table user-table" data-density={density}>
               <thead><tr><th scope="col">用户</th><th scope="col">角色</th><th scope="col">状态</th>
                 <th scope="col">创建时间</th><th scope="col">操作</th></tr></thead>
               <tbody>{rows.map((user) => <tr key={user.username}>
                 <td className="title-cell"><strong>{user.displayName}</strong><small className="mono">{user.username}</small></td>
                 <td><span className="role-pill">{roleNames.get(user.role) ?? user.role}</span></td>
-                <td><span className={"status-chip status-" + (user.status === "ACTIVE" ? "green" : "neutral")}>
-                  <span className="status-dot" aria-hidden="true" />{user.status === "ACTIVE" ? "启用" : "停用"}
-                </span></td>
+                <td><StatusBadge tone={user.status === "ACTIVE" ? "success" : "neutral"} label={user.status === "ACTIVE" ? "启用" : "停用"} /></td>
                 <td className="table-date"><time dateTime={user.createdAt}>
                   {new Date(user.createdAt).toLocaleString("zh-CN", { hour12: false })}
                 </time></td>

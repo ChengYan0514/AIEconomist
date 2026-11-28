@@ -1,7 +1,7 @@
 import { ArrowLeft, CalendarDays, ClipboardList, FileArchive, RotateCcw, Workflow } from "lucide-react"
 import { useEffect, useState } from "react"
 import { api, dateLabel, errorMessage, jobPath, paperPath, params, useQuery } from "./api"
-import { Empty, JobChip, JobProgress, Loading, Notice, Pagination, jobKinds, jobLabels } from "./components/shared"
+import { Empty, JobChip, JobProgress, Loading, Notice, Pagination, StatusBadge, TableDensityControl, TableSkeleton, jobKinds, jobLabels, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import { CandidateReview } from "./openalex-review"
@@ -23,6 +23,7 @@ export function Jobs() {
   const [state, setState] = useState("")
   const [page, setPage] = useState(0)
   const [dialog, setDialog] = useState<"zip" | "process" | null>(null)
+  const [density, setDensity] = useTableDensity()
   const result = useQuery<Page<Job>>("/jobs" + params({ kind, state, page, size }))
   const rows = result.data?.items ?? []
   useRefresh(rows.some((row) => active(row)), result.reload)
@@ -41,6 +42,7 @@ export function Jobs() {
           <select className="field" aria-label="任务状态" value={state} onChange={(event) => { setState(event.target.value); setPage(0) }}>
             <option value="">全部状态</option>{states.map((value) => <option key={value} value={value}>{jobLabels[value][0]}</option>)}
           </select>
+          <TableDensityControl value={density} onChange={setDensity} />
           <Button variant="outline" size="icon" onClick={result.reload} aria-label="刷新任务"><RotateCcw size={15} /></Button>
         </div>
       </div>
@@ -51,9 +53,9 @@ export function Jobs() {
             onClick={() => { setState(value); setPage(0) }}>{jobLabels[value][0]}</button>
         ))}
       </div>
-      {result.error ? <div className="p-5"><Notice error>{result.error.message}</Notice></div> : result.loading && !rows.length ? <Loading /> :
+      {result.error ? <div className="p-5"><Notice error>{result.error.message}</Notice></div> : result.loading && !rows.length ? <TableSkeleton rows={6} label="正在加载任务列表…" /> :
         rows.length === 0 ? <Empty title="没有符合条件的任务">上传 ZIP 或提交论文处理后，任务会出现在这里。</Empty> :
-          <div className="table-scroll"><table className="data-table job-table"><thead><tr><th>任务</th><th>状态</th><th>进度</th><th>发起人</th><th>提交时间</th><th>操作</th></tr></thead>
+          <div className="table-scroll"><table className="data-table job-table" data-density={density}><thead><tr><th>任务</th><th>状态</th><th>进度</th><th>发起人</th><th>提交时间</th><th>操作</th></tr></thead>
             <tbody>{rows.map((job) => <tr key={job.jobId}>
               <td className="title-cell"><a href={jobPath(job.jobId)}>{jobKinds[job.kind]}</a><small className={job.scope?.sourceId && !job.scope?.filename ? "mono" : undefined}>{job.scope?.filename || job.scope?.sourceId || "所选论文"}</small></td>
               <td><JobChip status={job.state} /></td>
@@ -74,6 +76,7 @@ export function JobDetail({ id }: { id: string }) {
   const [page, setPage] = useState(0)
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const [density] = useTableDensity()
   const overview = useQuery<Job>(path)
   const itemsPath = path + "/items" + params({ state, page, size })
   const details = useQuery<Page<JobItem>>(itemsPath)
@@ -131,7 +134,7 @@ export function JobDetail({ id }: { id: string }) {
       {details.error ? <div className="p-5"><Notice error>{details.error.message}</Notice></div> : !itemPage ? <Loading /> :
         itemPage.items.length === 0 ? <Empty title="没有符合条件的任务项" /> :
         <div className="table-scroll" tabIndex={0} role="region" aria-label={zipImport ? "ZIP 逐项结果" : "任务逐项结果"}>
-          <table className={zipImport ? "data-table zip-result-table" : "data-table"}><thead><tr>
+          <table className={zipImport ? "data-table zip-result-table" : "data-table"} data-density={density}><thead><tr>
             {zipImport && <th scope="col">CSV 数据记录位序</th>}
             <th scope="col">对象</th>
             {zipImport && <><th scope="col">包内原件</th><th scope="col">预检结论</th></>}
@@ -152,7 +155,7 @@ export function JobDetail({ id }: { id: string }) {
                 <td><div className="flex flex-wrap gap-1.5">
                   <JobChip status={item.state} />
                   {candidates && candidates.length > 1 &&
-                    <span className="status-chip status-blue"><span className="status-dot" aria-hidden="true" />待确认匹配</span>}
+                    <StatusBadge tone="warning" label="待确认匹配" />}
                 </div></td>
                 <td className="result-cell"><span>{(item.message !== item.preflight?.reason && item.message) || "—"}</span>
                   {canJob("PUBLISH") && job.kind === "PARSE" && item.state === "SUCCEEDED" && item.paperId && <PublishParsed paperId={item.paperId} />}
@@ -173,7 +176,7 @@ function PreflightResult({ item }: { item: JobItem }) {
   if (!item.preflight) return <>—</>
   const [label, color] = preflightLabels[item.preflight.status]
   return <div className="preflight-cell">
-    <span className={"status-chip status-" + color}><span className="status-dot" aria-hidden="true" />{label}</span>
+    <StatusBadge tone={color} label={label} />
     {item.preflight.reason && <div className="mt-1">{item.preflight.reason}</div>}
     {item.inputError && <small className="block mt-1 muted">修正输入后重新上传 ZIP</small>}
   </div>

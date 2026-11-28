@@ -1,21 +1,24 @@
 import { ChevronDown, ChevronRight, HelpCircle, Info, Layers, Palette, Search, Split, X } from "lucide-react"
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react"
 import { api, paperPath } from "../api"
+import { StatusBadge, useTableDensity } from "../components/shared"
+import { useTheme, type ResolvedTheme } from "../components/theme"
 import { navigate } from "../router"
 import {
   paperClaimsPath, relationPath, variablePath,
   type CausalClaim, type CausalGraphData, type CausalGraphEdge, type CausalNodeSearchHit, type SignCategory,
 } from "./types"
 
-const SIGN_META: Record<SignCategory, { label: string; legend: string; color: string; tone: string }> = {
-  positive: { label: "正向", legend: "正向因果效应", color: "#1f6b47", tone: "green" },
-  negative: { label: "负向", legend: "负向因果效应", color: "#a62626", tone: "red" },
-  null: { label: "无显著影响", legend: "无显著效应", color: "#64748b", tone: "neutral" },
-  mixed: { label: "混合/不确定", legend: "混合因果符号", color: "#9a5b13", tone: "amber" },
+const SIGN_META: Record<SignCategory, { label: string; legend: string; lightColor: string; darkColor: string; tone: string }> = {
+  positive: { label: "正向", legend: "正向因果效应", lightColor: "#2B7A57", darkColor: "#4ADE80", tone: "success" },
+  negative: { label: "负向", legend: "负向因果效应", lightColor: "#B91C1C", darkColor: "#F87171", tone: "error" },
+  null: { label: "无显著影响", legend: "无显著效应", lightColor: "#64748B", darkColor: "#94A3B8", tone: "neutral" },
+  mixed: { label: "混合/不确定", legend: "混合因果符号", lightColor: "#B45309", darkColor: "#FBBF24", tone: "warning" },
 }
 
-export function signColor(category?: string | null) {
-  return SIGN_META[(category as SignCategory) ?? "mixed"]?.color ?? SIGN_META.mixed.color
+export function signColor(category?: string | null, theme: ResolvedTheme = "light") {
+  const entry = SIGN_META[(category as SignCategory) ?? "mixed"] ?? SIGN_META.mixed
+  return theme === "dark" ? entry.darkColor : entry.lightColor
 }
 
 export function HelpTip({ tip, label, placement = "top" }: { tip: string; label?: string; placement?: "top" | "bottom" }) {
@@ -46,10 +49,7 @@ export function TooltipText({
 
 export function SignBadge({ value }: { value?: string | null }) {
   const info = SIGN_META[(value as SignCategory) ?? "mixed"] ?? SIGN_META.mixed
-  return <span className={"status-chip status-" + info.tone}>
-    <span className="status-dot" aria-hidden="true" />
-    {info.label}
-  </span>
+  return <StatusBadge tone={info.tone} label={info.label} />
 }
 
 export function MethodBadge({ method, other }: { method?: string | null; other?: string | null }) {
@@ -357,9 +357,10 @@ export function EdgeTable({
   emptyText?: string
   signHeader?: string
 }) {
+  const [density] = useTableDensity()
   if (!edges.length) return <p className="muted p-5 m-0">{emptyText}</p>
   return <div className="table-scroll" tabIndex={0} role="region" aria-label="因果关系列表">
-    <table className="data-table">
+    <table className="data-table" data-density={density}>
       <thead><tr>
         <th scope="col">关系</th>
         <th scope="col"><TooltipText tip="聚合关系数量" placement="bottom">记录数</TooltipText></th>
@@ -386,6 +387,7 @@ export function EdgeTable({
 
 export function EvidenceTable({ claims, showRelation = false }: { claims: CausalClaim[]; showRelation?: boolean }) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
+  const [density] = useTableDensity()
   if (!claims.length) return <p className="muted p-5 m-0">暂无证据记录。</p>
 
   function toggle(id: number) {
@@ -398,7 +400,7 @@ export function EvidenceTable({ claims, showRelation = false }: { claims: Causal
   }
 
   return <div className="table-scroll" tabIndex={0} role="region" aria-label="证据记录表">
-    <table className="data-table causal-evidence-table">
+    <table className="data-table causal-evidence-table" data-density={density}>
       <thead><tr>
         <th scope="col" className="w-9"><span className="sr-only">展开</span></th>
         <th scope="col">{showRelation ? "标准关系" : "论文"}</th>
@@ -481,6 +483,8 @@ export function CausalForceGraph({
   height?: number
   highlightNode?: string
 }) {
+  const { resolved: theme } = useTheme()
+  const isDark = theme === "dark"
   const boxRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef<any>(null)
   const [width, setWidth] = useState(880)
@@ -524,10 +528,18 @@ export function CausalForceGraph({
       target: edge.target,
       claimId: edge.claimId,
       width: Math.max(1.5, Math.log(1 + edge.recordCount) * 1.25),
-      color: signColor(edge.dominantSignCategory),
+      color: signColor(edge.dominantSignCategory, theme),
       dashed: edge.disagreement > 0.4,
     })),
-  }), [data])
+  }), [data, theme])
+
+  const canvasBg = isDark ? "#151920" : "#F8FAFC"
+  const nodeColor = isDark ? "#4E7AC7" : "#243B53"
+  const nodeHighlight = isDark ? "#BB4249" : "#A12830"
+  const nodeRing = isDark ? "#181D25" : "#FFFFFF"
+  const pillBg = isDark ? "rgba(24, 29, 37, 0.92)" : "rgba(255, 255, 255, 0.94)"
+  const pillBorder = isDark ? "#303744" : "#E2E5E9"
+  const labelInk = isDark ? "#E5EAF2" : "#182230"
 
   return <div ref={boxRef} className="panel causal-graph-stage" style={{ height }}>
     {Graph ? <Graph
@@ -535,7 +547,7 @@ export function CausalForceGraph({
       graphData={graphData}
       width={width}
       height={height}
-      backgroundColor="#faf8f4"
+      backgroundColor={canvasBg}
       nodeRelSize={5}
       nodeLabel={(node: any) => `${node.label}${node.subfield && node.subfield !== "未标注" ? ` · ${node.subfield}` : ""}`}
       nodeCanvasObject={(node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
@@ -545,21 +557,28 @@ export function CausalForceGraph({
         const text = shortLabel(node.label, Math.max(12, Math.floor(24 / Math.max(globalScale, 0.9))))
         ctx.beginPath()
         ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI)
-        ctx.fillStyle = active ? "#a62626" : "#1e4477"
+        ctx.fillStyle = active ? nodeHighlight : nodeColor
         ctx.fill()
         if (active) {
           ctx.lineWidth = 2.5
-          ctx.strokeStyle = "#f7f5f0"
+          ctx.strokeStyle = nodeRing
           ctx.stroke()
         }
-        ctx.font = `600 ${fontSize}px Inter, "PingFang SC", sans-serif`
+        ctx.font = `600 ${fontSize}px Inter, "Noto Sans SC", "PingFang SC", sans-serif`
         ctx.textAlign = "center"
         ctx.textBaseline = "middle"
         const tw = ctx.measureText(text).width
         const ly = node.y - radius - fontSize * 0.95
-        ctx.fillStyle = "rgba(255, 255, 255, 0.92)"
-        ctx.fillRect(node.x - tw / 2 - 5, ly - fontSize / 2 - 2.5, tw + 10, fontSize + 5)
-        ctx.fillStyle = "#181a1e"
+        const rx = node.x - tw / 2 - 5
+        const ry = ly - fontSize / 2 - 2.5
+        const rw = tw + 10
+        const rh = fontSize + 5
+        ctx.fillStyle = pillBg
+        ctx.fillRect(rx, ry, rw, rh)
+        ctx.strokeStyle = pillBorder
+        ctx.lineWidth = 0.75 / Math.max(globalScale, 0.6)
+        ctx.strokeRect(rx, ry, rw, rh)
+        ctx.fillStyle = labelInk
         ctx.fillText(text, node.x, ly)
       }}
       linkColor={(link: any) => link.color}
@@ -587,7 +606,7 @@ export function CausalForceGraph({
         <div className="causal-legend-grid">
           {(Object.entries(SIGN_META) as [SignCategory, typeof SIGN_META.positive][]).map(([key, item]) => (
             <div key={key} className="causal-legend-item">
-              <span className="causal-legend-line" style={{ background: item.color }} />
+              <span className="causal-legend-line" style={{ background: isDark ? item.darkColor : item.lightColor }} />
               <span>{item.legend}</span>
             </div>
           ))}

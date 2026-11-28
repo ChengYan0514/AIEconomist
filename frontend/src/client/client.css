@@ -1,5 +1,43 @@
-/* ── AI Economist Research Client Workbench ── */
+/* ── AI Economist Research Client Workbench (Scoped Warm Reading Theme) ── */
 .client-shell {
+  --background: #F8F7F4;
+  --bg: #F8F7F4;
+  --surface: #FFFFFF;
+  --surface-secondary: #FAF8F5;
+  --surface-subtle: #FAF8F5;
+  --sidebar: #F1EFEA;
+  --border: #EAE7E1;
+  --border-subtle: #EFECE6;
+  --border-control: #D8D3C8;
+  --border-hover: #B8B1A3;
+  --foreground: #292524;
+  --ink: #292524;
+  --ink-secondary: #44403C;
+  --muted-foreground: #78716C;
+  --muted: #78716C;
+  --primary: #292524;
+  --primary-hover: #44403C;
+  --cta: #292524;
+  --cta-hover: #44403C;
+  --brand: #A12830;
+  --brand-mark: #A12830;
+  --accent: #1E4477;
+  --accent-hover: #143159;
+  --accent-soft: #EDF3FA;
+  --accent-border: #C5D7EC;
+  --link: #1E4477;
+  --link-hover: #143159;
+  --hover: #F3F0EA;
+  --surface-hover: #F3F0EA;
+  --selected: #EBF2FA;
+  --ring: #4B6B91;
+  --danger: #B91C1C;
+  --danger-hover: #991B1B;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 8px;
+  color-scheme: light;
+  color: var(--ink);
   min-height: 100dvh;
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
@@ -161,8 +199,7 @@
   z-index: 15;
   min-height: 46px;
   padding: 0 20px;
-  background: rgb(247 245 240 / 92%);
-  backdrop-filter: blur(8px);
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;

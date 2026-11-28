@@ -8,12 +8,13 @@ import { usePermissions, type Permission } from "../permissions"
 import { CommandPalette } from "./command-palette"
 import { PasswordForm } from "./password"
 import { Modal } from "./shared"
+import { ThemeToggle } from "./theme"
 import { Button } from "./ui/button"
 
 export function Brand({ subtitle, compact }: { subtitle?: string; compact?: boolean }) {
   return <div className="brand">
     <span className="brand-seal" aria-hidden="true">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
         <rect x="2.25" y="9" width="2.5" height="4.75" rx="0.5" fill="currentColor" opacity="0.72" />
         <rect x="6.75" y="5.5" width="2.5" height="8.25" rx="0.5" fill="currentColor" opacity="0.88" />
         <rect x="11.25" y="2.25" width="2.5" height="11.5" rx="0.5" fill="currentColor" />
@@ -159,7 +160,7 @@ export function Workspace({ page, displayName, children, logout }:
           <div className="nav-primary">
             <a href={primaryItem.path} aria-current={overviewActive ? "page" : undefined}
               className="nav-link" title={rail ? primaryItem.label : undefined}>
-              <LayoutDashboard size={17} strokeWidth={1.7} aria-hidden="true" />
+              <LayoutDashboard size={16} strokeWidth={1.75} aria-hidden="true" />
               <span className="nav-link-label">{primaryItem.label}</span>
             </a>
           </div>
@@ -176,7 +177,7 @@ export function Workspace({ page, displayName, children, logout }:
                 {group.items.map(({ path, label, icon: Icon, badge }) =>
                   <a key={path} href={path} aria-current={path === activeItem?.path ? "page" : undefined}
                     className="nav-link" title={rail ? label : undefined}>
-                    <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
+                    <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
                     <span className="nav-link-label">{label}</span>
                     {badge && !rail && <span className="nav-badge">{badge}</span>}
                   </a>
@@ -187,21 +188,24 @@ export function Workspace({ page, displayName, children, logout }:
         </nav>
         <div className="sidebar-footer">
           {can("CLIENT_ACCESS") && <a href="/client/citations" className="admin-client-switch" title={rail ? "进入科研客户端" : undefined}>
-            <ArrowLeftRight size={15} aria-hidden="true" />
+            <ArrowLeftRight size={14} aria-hidden="true" />
             {!rail && <span>进入科研客户端</span>}
           </a>}
-          <button type="button" className="rail-toggle" onClick={toggleRail}
-            aria-label={rail ? "展开侧边栏" : "收起侧边栏"} title={rail ? "展开侧边栏" : "收起侧边栏"}>
-            {rail ? <PanelLeftOpen size={16} aria-hidden="true" /> : <><PanelLeftClose size={16} aria-hidden="true" /><span>收起侧栏</span></>}
-          </button>
+          <div className="sidebar-utility-row">
+            <button type="button" className="rail-toggle" onClick={toggleRail}
+              aria-label={rail ? "展开侧边栏" : "收起侧边栏"} title={rail ? "展开侧边栏" : "收起侧边栏"}>
+              {rail ? <PanelLeftOpen size={15} aria-hidden="true" /> : <><PanelLeftClose size={15} aria-hidden="true" /><span>收起侧栏</span></>}
+            </button>
+            <ThemeToggle compact={rail} />
+          </div>
           <details className="account-menu">
             <summary title={rail ? displayName : undefined}>
               <span className="account-avatar" aria-hidden="true">{initial}</span>
-              {!rail && <><span className="account-name">{displayName}</span><ChevronDown size={15} className="account-chevron" aria-hidden="true" /></>}
+              {!rail && <><span className="account-name">{displayName}</span><ChevronDown size={14} className="account-chevron" aria-hidden="true" /></>}
             </summary>
             <div className="account-popover">
-              <button type="button" onClick={() => setPassword(true)}><ShieldCheck size={15} aria-hidden="true" />修改密码</button>
-              <button type="button" onClick={logout}><LogOut size={15} aria-hidden="true" />退出登录</button>
+              <button type="button" onClick={() => setPassword(true)}><ShieldCheck size={14} aria-hidden="true" />修改密码</button>
+              <button type="button" onClick={logout}><LogOut size={14} aria-hidden="true" />退出登录</button>
             </div>
           </details>
         </div>
@@ -215,12 +219,15 @@ export function Workspace({ page, displayName, children, logout }:
             <span className="breadcrumb-sep" aria-hidden="true">/</span>
             <strong>{activeItem.label}</strong>
           </div> : <div />}
-          <button type="button" className="command-trigger" onClick={() => setCommandOpen(true)}
-            aria-label="快速搜索与跳转">
-            <Search size={14} aria-hidden="true" />
-            <span className="command-trigger-text">搜索期刊、论文或快速跳转…</span>
-            <kbd className="kbd-pill" aria-hidden="true">⌘K</kbd>
-          </button>
+          <div className="topbar-right">
+            <button type="button" className="command-trigger" onClick={() => setCommandOpen(true)}
+              aria-label="快速搜索与跳转">
+              <Search size={14} aria-hidden="true" />
+              <span className="command-trigger-text">搜索期刊、论文或快速跳转…</span>
+              <kbd className="kbd-pill" aria-hidden="true">⌘K</kbd>
+            </button>
+            <ThemeToggle />
+          </div>
         </div>
       </header>
       <main className="page-content">{children}</main>
@@ -243,3 +250,5 @@ export function SectionHeader({ title, description, actions, back, editorial }:
     {actions && <div className="section-actions">{actions}</div>}
   </section>
 }
+
+export const PageHeader = SectionHeader

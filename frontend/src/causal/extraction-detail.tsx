@@ -1,7 +1,7 @@
 import { ArrowLeft, CheckSquare, ChevronDown, ChevronRight, Download, Radio, RotateCcw, Square } from "lucide-react"
 import { Fragment, useEffect, useState } from "react"
 import { api, dateLabel, errorMessage, paperPath, useQuery } from "../api"
-import { Empty, Loading, Notice, Pagination } from "../components/shared"
+import { Empty, isUnparsedPaperTitle, Loading, Notice, Pagination, StatusBadge, useTableDensity } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { SectionHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
@@ -32,20 +32,20 @@ const STAGE_LABEL: Record<CausalRunView["stage"], string> = {
 
 function RunStatusChip({ run }: { run: CausalRunView }) {
   if (run.status === "SUCCEEDED" && run.metrics.claimCount === 0) {
-    return <span className="status-chip status-amber"><span className="status-dot" aria-hidden="true" />已完成（未抽到关系）</span>
+    return <StatusBadge tone="warning" label="已完成（未抽到关系）" />
   }
   const map: Record<CausalRunView["status"], [string, string]> = {
-    QUEUED: ["排队中", "neutral"],
-    RUNNING: ["运行中", "blue"],
-    PENDING_REVIEW: ["待审核", "amber"],
-    PUBLISHING: ["发布中", "blue"],
-    SUCCEEDED: ["已完成", "green"],
+    QUEUED: ["排队中", "warning"],
+    RUNNING: ["运行中", "processing"],
+    PENDING_REVIEW: ["待审核", "warning"],
+    PUBLISHING: ["发布中", "processing"],
+    SUCCEEDED: ["已完成", "success"],
     SKIPPED: ["已跳过", "neutral"],
-    FAILED: ["失败", "red"],
+    FAILED: ["失败", "error"],
     CANCELLED: ["已取消", "neutral"],
   }
   const [label, tone] = map[run.status]
-  return <span className={"status-chip status-" + tone}><span className="status-dot" aria-hidden="true" />{label}</span>
+  return <StatusBadge tone={tone} label={label} pulse={run.status === "RUNNING" || run.status === "PUBLISHING"} />
 }
 
 export function CausalExtractionDetailPage({ batchId }: { batchId: string }) {
@@ -59,6 +59,7 @@ export function CausalExtractionDetailPage({ batchId }: { batchId: string }) {
   const [expandedRun, setExpandedRun] = useState<string | null>(null)
   const [reviewDrafts, setReviewDrafts] = useState<RunReviewDraft[] | null>(null)
   const [isBatchReview, setIsBatchReview] = useState(false)
+  const [density] = useTableDensity()
   const size = 20
 
   const query = `/causal/extractions/${encodeURIComponent(batchId)}?page=${page}&size=${size}`
@@ -175,7 +176,7 @@ export function CausalExtractionDetailPage({ batchId }: { batchId: string }) {
         </div>
         {res.data.runs.length === 0 ? <Empty title="当前筛选下没有单篇运行记录" /> : <>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="单篇抽取记录表">
-            <table className="data-table">
+            <table className="data-table" data-density={density}>
               <thead><tr>
                 <th scope="col" className="w-9"><span className="sr-only">展开</span></th>
                 <th scope="col">论文</th>
@@ -196,7 +197,9 @@ export function CausalExtractionDetailPage({ batchId }: { batchId: string }) {
                       </button>
                     </td>
                     <td className="title-cell">
-                      <a href={paperPath(run.paperId)}>{run.paperTitle || run.paperId}</a>
+                      <a href={paperPath(run.paperId)} className={isUnparsedPaperTitle(run.paperTitle, run.paperId) ? "paper-title-unparsed" : undefined}>
+                        {isUnparsedPaperTitle(run.paperTitle, run.paperId) ? "标题待解析" : run.paperTitle}
+                      </a>
                       <small className="mono">{run.paperId}</small>
                     </td>
                     <td className="mono">
@@ -241,7 +244,7 @@ export function CausalExtractionDetailPage({ batchId }: { batchId: string }) {
 function RunArtifactDrawer({ run, canDownload }: { run: CausalRunView; canDownload: boolean }) {
   const artifacts = useQuery<CausalArtifact[]>(canDownload && run.hasArtifacts ? `/causal/runs/${encodeURIComponent(run.runId)}/artifacts` : null)
   return <div className="causal-evidence-drawer">
-    {run.errorMessage && <p className="text-danger m-0 mb-2"><strong>说明：</strong>{run.errorMessage}</p>}
+    {run.errorMessage && <div className="log-box is-error mb-2">{run.errorMessage}</div>}
     <div className="causal-artifact-bar">
       <strong>阶段产物：</strong>
       {!canDownload ? <span className="muted">需要「执行因果抽取」权限方可下载产物</span> :

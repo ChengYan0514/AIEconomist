@@ -5,6 +5,7 @@ import {
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { paperPath, params, useQuery } from "../api"
 import { variablePath, type CausalNodeSearchHit } from "../causal/types"
+import { isUnparsedPaperTitle, shortId } from "./shared"
 import { usePermissions, type Permission } from "../permissions"
 import { navigate } from "../router"
 import type { JournalDirectory, Page, Paper } from "../types"
@@ -109,11 +110,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
     if (canReadPapers && debounced.length >= 2 && paperResults.data?.items.length) {
       for (const paper of paperResults.data.items) {
+        const unparsed = isUnparsedPaperTitle(paper.title, paper.paperId)
         list.push({
           id: "paper:" + paper.paperId,
           group: "匹配论文",
-          label: paper.title || paper.paperId,
-          hint: [paper.sourceName || paper.sourceId, paper.year].filter(Boolean).join(" · "),
+          label: unparsed ? "标题待解析" : paper.title!,
+          hint: [unparsed ? shortId(paper.paperId) : null, paper.sourceName || paper.sourceId, paper.year].filter(Boolean).join(" · "),
           icon: <FileText size={16} strokeWidth={1.7} aria-hidden="true" />,
           href: paperPath(paper.paperId),
         })

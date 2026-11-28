@@ -1,7 +1,7 @@
 import { ArrowRight, ArrowUpRight, BookMarked, ClipboardList, Sparkles } from "lucide-react"
 import { dateLabel, jobPath, params, useQuery } from "./api"
 import type { CausalOverviewStage2Stats } from "./causal/types"
-import { Chip, Empty, JobChip, JobProgress, Loading, Notice, jobKinds, paperLabels } from "./components/shared"
+import { Chip, Empty, JobChip, JobProgress, Loading, Notice, StatusBadge, jobKinds, paperLabels, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import { PipelineBar } from "./journals"
@@ -44,6 +44,7 @@ export function Overview() {
 
 function RecentJobs() {
   const result = useQuery<Page<Job>>("/jobs?size=5")
+  const [density] = useTableDensity()
   const jobs = result.data?.items ?? []
   return <section className="overview-bento-main" aria-labelledby="overview-jobs">
     <div className="panel">
@@ -60,7 +61,7 @@ function RecentJobs() {
       </div> : result.loading ? <Loading label="正在加载近期任务…" /> :
         jobs.length === 0 ? <Empty title="暂无任务" /> :
           <div className="table-scroll" tabIndex={0} role="region" aria-label="近期任务表格">
-            <table className="data-table overview-job-table">
+            <table className="data-table overview-job-table" data-density={density}>
               <thead><tr><th scope="col">任务类型</th><th scope="col">范围</th><th scope="col">任务状态</th>
                 <th scope="col">进度</th><th scope="col">创建时间</th><th scope="col">操作</th></tr></thead>
               <tbody>{jobs.map((job) => <tr key={job.jobId}>
@@ -152,28 +153,28 @@ function PaperCount({ status }: { status: PaperStatus }) {
 function CausalOverviewPanel() {
   const res = useQuery<CausalOverviewStage2Stats>("/causal/overview-stats")
   const stats = res.data
-  return <div className="panel overview-ledger">
-    <a className="overview-cell" href="/papers?causalStatus=EXTRACTED">
+  return <div className="panel overview-ledger is-three">
+    <a className="overview-cell" data-status="PUBLISHED" href="/papers?causalStatus=EXTRACTED">
       <div className="overview-cell-top">
-        <span className="status-chip status-green"><span className="status-dot" aria-hidden="true" />成功抽取论文</span>
+        <StatusBadge tone="success" label="成功抽取论文" />
         <ArrowUpRight size={16} className="overview-arrow" aria-hidden="true" />
       </div>
       <strong className="overview-figure">
         {res.loading ? "…" : (stats?.succeededPapers ?? 0).toLocaleString()}
       </strong>
     </a>
-    <a className="overview-cell" href="/papers?causalStatus=NOT_EXTRACTED">
+    <a className="overview-cell" data-status="UNPROCESSED" href="/papers?causalStatus=NOT_EXTRACTED">
       <div className="overview-cell-top">
-        <span className="status-chip status-neutral"><span className="status-dot" aria-hidden="true" />未抽取论文</span>
+        <StatusBadge tone="neutral" label="未抽取论文" />
         <ArrowUpRight size={16} className="overview-arrow" aria-hidden="true" />
       </div>
       <strong className="overview-figure">
         {res.loading ? "…" : (stats?.unextractedPapers ?? 0).toLocaleString()}
       </strong>
     </a>
-    <a className="overview-cell" href="/papers?causalStatus=FAILED">
+    <a className="overview-cell" data-status="FAILED" href="/papers?causalStatus=FAILED">
       <div className="overview-cell-top">
-        <span className="status-chip status-red"><span className="status-dot" aria-hidden="true" />抽取失败论文</span>
+        <StatusBadge tone="error" label="抽取失败论文" />
         <ArrowUpRight size={16} className="overview-arrow" aria-hidden="true" />
       </div>
       <strong className="overview-figure" data-alert={(stats?.failedPapers ?? 0) > 0 ? "true" : undefined}>
