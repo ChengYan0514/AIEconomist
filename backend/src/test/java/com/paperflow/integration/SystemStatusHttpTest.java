@@ -58,7 +58,7 @@ class SystemStatusHttpTest {
         var response = refresh(loginAdmin());
         assertKeys(response, "checks", "configuration");
         var checkMap = checks(response);
-        for (String dep : List.of("POSTGRESQL", "MINERU", "CURRENT_STORAGE", "LEGACY_STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE")) {
+        for (String dep : List.of("POSTGRESQL", "MINERU", "STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE")) {
             assertThat(checkMap.get(dep).path("state").asText()).isEqualTo("HEALTHY");
         }
         assertThat(checkMap.get("CAUSAL_ENGINE").path("state").asText()).isEqualTo("NOT_CHECKED");
@@ -73,10 +73,9 @@ class SystemStatusHttpTest {
         assertThat(config.path("causalDefaultMode").asText()).isEqualTo("RAW");
         assertThat(config.path("causalMaxBatchTargets").asInt()).isEqualTo(500);
         assertThat(response.toString()).doesNotContain(fixture.mineru(), fixture.jdbcUrl(), fixture.snapshot(),
-                fixture.legacy().toString(), fixture.storage().toString(), "workspace-test-password");
-        assertThat(fixture.storage()).isEmptyDirectory();
-        assertThat(fixture.legacy()).isDirectoryContaining(path -> path.equals(fixture.legacy().resolve("original")));
-        assertThat(Files.readString(fixture.legacy().resolve("original/legacy.pdf"))).isEqualTo(WorkspaceFixture.PDF);
+                fixture.storage().toString(), "workspace-test-password");
+        assertThat(fixture.storage()).isDirectoryContaining(path -> path.equals(fixture.storage().resolve("original")));
+        assertThat(Files.readString(fixture.storage().resolve("original/legacy.pdf"))).isEqualTo(WorkspaceFixture.PDF);
     }
 
     @Test
@@ -92,7 +91,7 @@ class SystemStatusHttpTest {
             assertThat(report.get("MINERU").path("state").asText()).isEqualTo("UNAVAILABLE");
             assertThat(report.get("MINERU").path("message").asText()).isEqualTo("连接超时");
             assertThat(report.get("OPENALEX_SNAPSHOT").path("state").asText()).isEqualTo("UNAVAILABLE");
-            for (String dependency : List.of("POSTGRESQL", "CURRENT_STORAGE", "LEGACY_STORAGE")) {
+            for (String dependency : List.of("POSTGRESQL", "STORAGE")) {
                 assertThat(report.get(dependency).path("state").asText()).isEqualTo("HEALTHY");
             }
         } finally {
@@ -102,24 +101,20 @@ class SystemStatusHttpTest {
     }
 
     @Test
-    void reportsUnusableStorageWithoutWritingToTheLegacyLocation() throws Exception {
+    void reportsUnusableStorageWhenStoragePathIsNotADirectory() throws Exception {
         var admin = loginAdmin();
-        var legacy = fixture.legacy();
-        var movedLegacy = legacy.resolveSibling("legacy-offline");
         var storage = fixture.storage();
-        Files.deleteIfExists(storage);
+        var movedStorage = storage.resolveSibling("storage-offline");
+        Files.move(storage, movedStorage);
         Files.writeString(storage, "existing file");
-        Files.move(legacy, movedLegacy);
         try {
             var report = checks(refresh(admin));
-            assertThat(report.get("CURRENT_STORAGE").path("state").asText()).isEqualTo("UNAVAILABLE");
-            assertThat(report.get("LEGACY_STORAGE").path("state").asText()).isEqualTo("UNAVAILABLE");
+            assertThat(report.get("STORAGE").path("state").asText()).isEqualTo("UNAVAILABLE");
             assertThat(report.get("POSTGRESQL").path("state").asText()).isEqualTo("HEALTHY");
             assertThat(Files.readString(storage)).isEqualTo("existing file");
-            assertThat(legacy).doesNotExist();
         } finally {
-            Files.move(movedLegacy, legacy);
-            Files.delete(storage);
+            Files.deleteIfExists(storage);
+            Files.move(movedStorage, storage);
         }
     }
 
@@ -135,7 +130,7 @@ class SystemStatusHttpTest {
                 assertThat(Duration.between(started, Instant.now())).isLessThan(Duration.ofSeconds(4));
                 assertThat(report.get("POSTGRESQL").path("state").asText()).isEqualTo("UNAVAILABLE");
                 assertThat(report.get("OPENALEX_SNAPSHOT").path("state").asText()).isEqualTo("HEALTHY");
-                assertThat(report.get("CURRENT_STORAGE").path("state").asText()).isEqualTo("HEALTHY");
+                assertThat(report.get("STORAGE").path("state").asText()).isEqualTo("HEALTHY");
             } finally {
                 connection.rollback();
             }
@@ -174,7 +169,7 @@ class SystemStatusHttpTest {
             assertThat(result.put(check.path("dependency").asText(), check)).isNull();
         });
         assertThat(result.keySet()).containsExactlyInAnyOrder(
-                "POSTGRESQL", "MINERU", "CURRENT_STORAGE", "LEGACY_STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE", "CAUSAL_ENGINE");
+                "POSTGRESQL", "MINERU", "STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE", "CAUSAL_ENGINE");
         return result;
     }
 

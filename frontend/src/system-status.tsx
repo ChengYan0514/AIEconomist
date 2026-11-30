@@ -7,8 +7,7 @@ import { SectionHeader } from "./components/workspace"
 const dependencies = [
   ["POSTGRESQL", "PostgreSQL"],
   ["MINERU", "MinerU"],
-  ["CURRENT_STORAGE", "新版文件存储"],
-  ["LEGACY_STORAGE", "旧版文件存储"],
+  ["STORAGE", "文件存储"],
   ["OPENALEX_SNAPSHOT", "OpenAlex 快照"],
   ["CAUSAL_DATABASE", "因果知识库"],
   ["CAUSAL_ENGINE", "因果抽取引擎"],

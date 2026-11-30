@@ -26,7 +26,7 @@ public final class MineruContent implements ParsedContent {
 
     @Override
     public List<ContentBlock> read(ParseArtifact artifact) throws IOException {
-        Path path = files.read(artifact.legacy(), artifact.contentPath());
+        Path path = files.read(artifact.contentPath());
         if (Files.size(path) > MAX_JSON_BYTES) throw new IOException("解析 JSON 超过 32 MiB");
         JsonNode root = json.readTree(path.toFile());
         if (root != null && root.has("pages")) return structured(root);

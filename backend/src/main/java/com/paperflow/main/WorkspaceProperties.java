@@ -8,7 +8,7 @@ import java.time.Duration;
 
 @ConfigurationProperties("paperflow")
 public record WorkspaceProperties(
-        Path storage, Path legacyStorage, String openalexSchema, URI mineruUrl,
+        Path storage, String openalexSchema, URI mineruUrl,
         String mineruTier, Duration mineruTimeout, Duration journalCacheTtl,
         String adminUsername, String adminPassword
 ) {

@@ -35,8 +35,7 @@ mybatis-plus:
     map-underscore-to-camel-case: true
     arg-name-based-constructor-auto-mapping: true
 paperflow:
-  storage: ${PAPERFLOW_STORAGE:var/paperflow}
-  legacy-storage: ${PAPERFLOW_LEGACY_STORAGE:${DATA_ROOT:var/legacy}}
+  storage: ${PAPERFLOW_STORAGE:${PAPERFLOW_LEGACY_STORAGE:${DATA_ROOT:var/paperflow}}}
   openalex-schema: ${PAPERFLOW_OPENALEX_SCHEMA:${OPENALEX_DB_SCHEMA:dataset_20241125}}
   mineru-url: ${PAPERFLOW_MINERU_URL:http://127.0.0.1:${PAPERFLOW_MINERU_PORT:18002}}
   mineru-tier: ${PAPERFLOW_MINERU_TIER:}

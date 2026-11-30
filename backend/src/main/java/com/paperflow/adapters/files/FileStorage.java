@@ -17,11 +17,9 @@ public final class FileStorage implements OriginalStorage {
     public static final long MAX_ZIP_BYTES = 256L * 1024 * 1024;
     private static final byte[] PDF_MAGIC = HexFormat.of().parseHex("255044462d");
     private final Path storage;
-    private final Path legacy;
 
-    public FileStorage(Path storage, Path legacy) {
+    public FileStorage(Path storage) {
         this.storage = storage.toAbsolutePath().normalize();
-        this.legacy = legacy.toAbsolutePath().normalize();
     }
 
     @Override
@@ -60,7 +58,7 @@ public final class FileStorage implements OriginalStorage {
     }
 
     public Path original(Paper paper) throws IOException {
-        return read(paper.usesLegacyFile(), paper.originalPath());
+        return read(paper.originalPath());
     }
 
     public void checkReadWrite() throws IOException {
@@ -71,12 +69,6 @@ public final class FileStorage implements OriginalStorage {
             if (!"paperflow".equals(Files.readString(marker))) throw new IOException("Storage read-back failed");
         } finally {
             Files.deleteIfExists(marker);
-        }
-    }
-
-    public void checkLegacyRead() throws IOException {
-        try (var entries = Files.newDirectoryStream(legacy)) {
-            entries.iterator().hasNext();
         }
     }
 
@@ -96,11 +88,10 @@ public final class FileStorage implements OriginalStorage {
         return path;
     }
 
-    public Path read(boolean historical, String relative) throws IOException {
-        Path root = historical ? legacy : storage;
-        Path original = inside(root, relative);
+    public Path read(String relative) throws IOException {
+        Path original = inside(storage, relative);
         Path path = original.toRealPath();
-        if (!path.startsWith(root.toRealPath()) || !Files.isRegularFile(path) || !Files.isReadable(path)) {
+        if (!path.startsWith(storage.toRealPath()) || !Files.isRegularFile(path) || !Files.isReadable(path)) {
             throw missing();
         }
         return path;
@@ -108,7 +99,7 @@ public final class FileStorage implements OriginalStorage {
 
     public void discardNewFile(String relative) {
         try {
-            Path path = read(false, relative);
+            Path path = read(relative);
             Files.deleteIfExists(path);
             Files.deleteIfExists(path.getParent());
         } catch (IOException ignored) {

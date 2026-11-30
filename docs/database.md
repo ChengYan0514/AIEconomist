@@ -318,7 +318,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `block_footnote` | 主键 `block_id` | 历史脚注块的 `footnote_label`、`footnote_text`。 |
 | `block_reference` | `(block_id, reference_seq)` | 历史参考文献块的 `reference_text`，按 `reference_seq` 排序后换行合并。 |
 
-当 `legacy = true` 且 `revision = 0` 时，原件从 `PAPERFLOW_LEGACY_STORAGE` 读取；若 `published_parse_id` 为空，正文与图片回退读取 `block` 及 5 张扩展表，图表相对路径以 `openalex/` 或 `paperflow/` 开头时直接使用，其余路径尝试拼接 `text_file` 所在目录。新写入原件与新解析产物统一存放在 `PAPERFLOW_STORAGE`。[文件访问](../backend/src/main/java/com/paperflow/adapters/files/FileStorage.java) · [全文查询](../backend/src/main/resources/mapper/FullTextMapper.xml)
+当 `legacy = true` 且 `revision = 0` 且 `published_parse_id` 为空时，正文与图片回退读取 `block` 及 5 张扩展表，图表相对路径以 `openalex/` 或 `paperflow/` 开头时直接使用，其余路径尝试拼接 `text_file` 所在目录。按 [ADR 0006](adr/0006-consolidate-local-file-storage.md)，历史文件与新写入原件、新解析产物统一在单一根目录 `PAPERFLOW_STORAGE` 下按相对路径读写（新版落盘到 `originals/<uuid>/`、`parsed/<uuid>/`、`imports/<uuid>/`）。[文件访问](../backend/src/main/java/com/paperflow/adapters/files/FileStorage.java) · [全文查询](../backend/src/main/resources/mapper/FullTextMapper.xml)
 
 ## 待删除历史归档表（已停用，仅留参考）
 

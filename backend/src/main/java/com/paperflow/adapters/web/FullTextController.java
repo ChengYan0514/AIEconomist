@@ -55,7 +55,7 @@ public class FullTextController {
     @GetMapping("/blocks/{sequence}/asset")
     ResponseEntity<FileSystemResource> asset(@PathVariable String paperId, @PathVariable int sequence) throws IOException {
         var asset = text.asset(papers.get(paperId), sequence);
-        var file = files.read(asset.legacy(), asset.path());
+        var file = files.read(asset.path());
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         if (!name.matches(".*\\.(png|jpe?g|gif|webp)$")) throw new NoSuchFileException("unavailable");
         MediaType type = name.endsWith(".webp") ? MediaType.valueOf("image/webp") :

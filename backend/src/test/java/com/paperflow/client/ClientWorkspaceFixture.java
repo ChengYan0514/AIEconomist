@@ -38,8 +38,7 @@ final class ClientWorkspaceFixture {
             properties.add("spring.datasource.username", () -> user);
             properties.add("spring.datasource.password", () -> password);
             properties.add("paperflow.openalex-schema", () -> snapshot);
-            properties.add("paperflow.storage", () -> storage.resolve("v2"));
-            properties.add("paperflow.legacy-storage", () -> storage.resolve("legacy"));
+            properties.add("paperflow.storage", () -> storage.resolve("storage"));
             properties.add("paperflow.client.citations.provider", () -> "stub");
             properties.add("paperflow.client.citations.max-active-per-user", () -> 1);
             properties.add("paperflow.job-delay", () -> 30000);

@@ -19,8 +19,7 @@ test("系统管理员查看依赖状态，刷新失败后保留上次检查结�
   await mineruRow.waitFor()
   if (mineru === "healthy") await mineruRow.getByText("正常", { exact: true }).waitFor()
   if (mineru === "slow") await mineruRow.getByText("连接超时", { exact: true }).waitFor()
-  await dependencies.getByRole("row", { name: /新版文件存储.*正常.*读写检查通过/ }).waitFor()
-  await dependencies.getByRole("row", { name: /旧版文件存储.*正常.*读取检查通过/ }).waitFor()
+  await dependencies.getByRole("row", { name: /文件存储.*正常.*读写检查通过/ }).waitFor()
   await dependencies.getByRole("row", { name: /OpenAlex 快照.*正常.*快照表可读/ }).waitFor()
   await dependencies.getByRole("row", { name: /因果知识库.*正常.*因果事实表可读/ }).waitFor()
   await dependencies.getByRole("row", { name: /因果抽取引擎.*(正常|未检查|不可用)/ }).waitFor()
@@ -30,7 +29,7 @@ test("系统管理员查看依赖状态，刷新失败后保留上次检查结�
     await config.getByText(text, { exact: typeof text === "string" }).waitFor()
   }
   const previousChecks = await dependencies.locator("time").evaluateAll((times) => times.map((time) => time.dateTime))
-  assert.ok(previousChecks.length >= 6)
+  assert.ok(previousChecks.length >= 5)
   assert.ok(previousChecks.every((value) => !Number.isNaN(Date.parse(value))))
 
   await page.route("**/api/system-status", (route) => route.fulfill({

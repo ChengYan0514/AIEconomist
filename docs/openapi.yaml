@@ -386,7 +386,7 @@ paths:
     get:
       operationId: checkSystemStatus
       description: >-
-        仅系统管理员可用。每次请求先通过数据库重新校验会话与权限，再独立检查七项依赖。
+        仅系统管理员可用。每次请求先通过数据库重新校验会话与权限，再独立检查六项依赖。
         进入检查后，某项不可用时仍返回其余结果。若数据库不可用导致会话无法校验，请求失败，
         页面保留上次结果及检查时间，并提示刷新失败。响应禁止缓存。
       responses:
@@ -1270,7 +1270,7 @@ components:
       properties:
         dependency:
           type: string
-          enum: [POSTGRESQL, MINERU, CURRENT_STORAGE, LEGACY_STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE]
+          enum: [POSTGRESQL, MINERU, STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE]
         state: {type: string, enum: [HEALTHY, UNAVAILABLE, NOT_CHECKED]}
         checkedAt: {type: [string, 'null'], format: date-time, description: 取得结果的时间。未检查时为空。}
         message: {type: string, description: 固定的简短说明，不包含部署配置或底层异常文本。}

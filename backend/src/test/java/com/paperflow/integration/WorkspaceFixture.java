@@ -45,8 +45,8 @@ final class WorkspaceFixture implements AutoCloseable {
         try {
             setupDatabase();
             directory = Files.createTempDirectory("paperflow-integration-");
-            Files.createDirectories(legacy().resolve("original"));
-            Files.writeString(legacy().resolve("original/legacy.pdf"), PDF);
+            Files.createDirectories(storage().resolve("original"));
+            Files.writeString(storage().resolve("original/legacy.pdf"), PDF);
             mineru = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             mineru.setExecutor(mineruRequests);
             mineru.createContext("/v1/", this::mineruResponse);
@@ -64,7 +64,6 @@ final class WorkspaceFixture implements AutoCloseable {
         properties.add("spring.datasource.password", fixture::password);
         properties.add("paperflow.openalex-schema", fixture::snapshot);
         properties.add("paperflow.storage", fixture::storage);
-        properties.add("paperflow.legacy-storage", fixture::legacy);
         properties.add("paperflow.mineru-url", fixture::mineru);
         properties.add("paperflow.mineru-timeout", () -> "PT5S");
         properties.add("paperflow.journal-cache-ttl", () -> "PT0S");
@@ -111,8 +110,7 @@ final class WorkspaceFixture implements AutoCloseable {
     String mineru() { return "http://127.0.0.1:" + mineru.getAddress().getPort(); }
     String causalEngineUrl() { return causalEngine.url(); }
     MockCausalEngine causalEngine() { return causalEngine; }
-    Path legacy() { return directory.resolve("legacy"); }
-    Path storage() { return directory.resolve("v2"); }
+    Path storage() { return directory.resolve("storage"); }
 
     static List<String> legacyContents(JdbcTemplate jdbc) {
         return List.of("original_file", "original_file_job", "text_file", "block", "block_image", "block_table",

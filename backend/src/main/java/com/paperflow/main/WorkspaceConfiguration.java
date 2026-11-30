@@ -38,7 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class WorkspaceConfiguration {
     @Bean
     FileStorage fileStorage(WorkspaceProperties config) {
-        return new FileStorage(config.storage(), config.legacyStorage());
+        return new FileStorage(config.storage());
     }
 
     @Bean

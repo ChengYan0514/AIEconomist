@@ -36,8 +36,7 @@ class SystemStatusConfiguration {
         return new SystemStatus(List.of(
                 new Probe(POSTGRESQL, database::checkApplication, "查询成功", "应用查询失败", "查询超时"),
                 new Probe(MINERU, mineru::check, "健康接口响应正常", "健康接口不可用", "连接超时"),
-                new Probe(CURRENT_STORAGE, files::checkReadWrite, "读写检查通过", "读写检查失败", "读写检查超时"),
-                new Probe(LEGACY_STORAGE, files::checkLegacyRead, "读取检查通过", "读取检查失败", "读取检查超时"),
+                new Probe(STORAGE, files::checkReadWrite, "读写检查通过", "读写检查失败", "读写检查超时"),
                 new Probe(OPENALEX_SNAPSHOT, database::checkSnapshot, "快照表可读", "无法读取必需的快照表", "快照查询超时"),
                 new Probe(CAUSAL_DATABASE, () -> database.checkCausal(causalDb.dataSource()), "因果事实表可读", "因果库不可用或缺少必需表", "因果库查询超时"),
                 new Probe(CAUSAL_ENGINE, causalExtractor::checkHealth, "抽取引擎响应正常", "抽取引擎不可用", "抽取引擎连接超时",

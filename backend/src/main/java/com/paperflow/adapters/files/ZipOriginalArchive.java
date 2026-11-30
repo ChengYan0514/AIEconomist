@@ -37,21 +37,32 @@ public final class ZipOriginalArchive implements OriginalArchive {
             try (var output = Files.newOutputStream(stored)) {
                 FileStorage.copy(content, output, FileStorage.MAX_ZIP_BYTES);
             }
-            try (ZipFile zip = new ZipFile(stored.toFile(), StandardCharsets.UTF_8)) {
+            try (ZipFile zip = openZip(stored)) {
                 return manifest(zip, manifestEntry(zip));
             }
         } catch (ZipException error) {
             discard(id);
-            throw new IllegalArgumentException("请上传有效的 ZIP 压缩包", error);
+            String message = error.getMessage() != null && error.getMessage().contains("bad entry name")
+                    ? "压缩包内文件名不是有效的 UTF-8 编码，请使用 UTF-8 编码重新压缩"
+                    : "请上传有效的 ZIP 压缩包";
+            throw new IllegalArgumentException(message, error);
         } catch (RuntimeException | IOException error) {
             discard(id);
             throw error;
         }
     }
 
+    private static ZipFile openZip(Path stored) throws IOException {
+        try {
+            return new ZipFile(stored.toFile(), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException("压缩包内文件名不是有效的 UTF-8 编码，请使用 UTF-8 编码重新压缩", error);
+        }
+    }
+
     @Override
     public <T> T read(ImportRow row, Reader<T> reader) throws IOException {
-        var zipPath = files.read(false, location(row.archive()));
+        var zipPath = files.read(location(row.archive()));
         try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
             ZipEntry entry = zip.getEntry(row.entry());
             if (entry == null || entry.isDirectory()) throw new IOException("压缩包中的原件不可用");
