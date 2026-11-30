@@ -10,6 +10,7 @@ import { usePermissions } from "../permissions"
 import { navigate } from "../router"
 import type { Job, JobKind, Page, Paper, PaperBlock, PaperJobRecord } from "../types"
 import { MetadataForm, ReplaceOriginal } from "./forms"
+import { OriginalPreview } from "./original-preview"
 
 export function PaperDetail({ id }: { id: string }) {
   const { can, canJob } = usePermissions()
@@ -92,8 +93,7 @@ export function PaperDetail({ id }: { id: string }) {
             {canWrite && !paper.archived && <Button type="button" variant="outline" size="sm" onClick={() => setDialog("replace")}><UploadCloud size={14} aria-hidden="true" />更换原件</Button>}
           </div></div>
           {!paper.hasOriginal ? <Empty title="原件当前不可读取">历史正文仍可在全文阅读中查阅。</Empty> :
-            paper.originalType === "PDF" ? <iframe key={paper.revision} className="pdf-preview" src={"/api" + path + "/file"} title="论文 PDF 原件" /> :
-            <Empty title={paper.originalType + " 原件"}>使用「打开原件」下载原始文件。</Empty>}
+            <OriginalPreview fileUrl={"/api" + path + "/file"} originalType={paper.originalType} originalName={paper.originalName} revision={paper.revision} />}
         </div>}
         {activeTab === "text" && <Reader path={path} revision={paper.revision} />}
         {activeTab === "history" && <PaperHistory path={path} legacy={paper.legacy} />}

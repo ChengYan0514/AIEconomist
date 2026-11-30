@@ -1,4 +1,4 @@
-import { FileArchive, FileText, UploadCloud } from "lucide-react"
+import { Download, FileArchive, FileText, UploadCloud } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { api, errorMessage, jobPath, paperPath, params } from "../api"
 import { Modal, Notice, SourceField, jobKinds } from "../components/shared"
@@ -45,6 +45,23 @@ export function MetadataForm({ paper, close, done }: { paper?: Paper; close: () 
   </Modal>
 }
 
+const CSV_TEMPLATE = "\uFEFF" + [
+  "source_id,year,paper_title,authors,file_path,doi,url,provider",
+  "S181171746,2024,Example paper title,Alice Smith;Bob Lee,files/paper_1.pdf,10.1000/example,https://example.org/paper,springer",
+].join("\n") + "\n"
+
+function downloadCsvTemplate() {
+  const blob = new Blob([CSV_TEMPLATE], { type: "text/csv;charset=utf-8" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = "paperflow-import-template.csv"
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
 export function ArchiveUpload({ close }: { close: () => void }) {
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -62,8 +79,29 @@ export function ArchiveUpload({ close }: { close: () => void }) {
   return <Modal title="批量导入原件" description="上传 ZIP，先核对预检结果，再确认导入。" onClose={close}>
     <form className="modal-body form-stack" onSubmit={submit}>
       {error && <Notice error>{error}</Notice>}
-      <UploadField name="file" accept=".zip,application/zip" label="选择 ZIP 导入包" description="包含一个 UTF-8 CSV 和对应原件，最大 256 MiB" zip />
-      <div className="info-box"><strong>CSV 必填字段</strong><code>source_id, year, paper_title, authors, file_path</code><span>file_path 使用包内相对路径。PDF、XML 和 HTML 可以登记，解析目前支持 PDF。</span></div>
+      <UploadField name="file" accept=".zip,application/zip" label="选择 ZIP 导入包" description="包含 1 个 UTF-8 CSV 和对应原件，单包 ≤ 256 MiB" zip />
+      <div className="info-box import-guide">
+        <div className="import-guide-head">
+          <strong>ZIP 与 CSV 格式要求</strong>
+          <Button type="button" variant="outline" size="sm" onClick={downloadCsvTemplate}>
+            <Download size={13.5} aria-hidden="true" />下载 CSV 模板
+          </Button>
+        </div>
+        <ul className="import-guide-list">
+          <li><strong>必填列：</strong><code>source_id</code>（OpenAlex 来源 ID，如 <code>S181171746</code>）、<code>year</code>（4 位年份）、<code>paper_title</code>、<code>authors</code>（多人用英文分号 <code>;</code> 分隔）、<code>file_path</code>（包内 <code>/</code> 相对路径，禁止 <code>\</code> 或 <code>..</code>）。</li>
+          <li><strong>选填列：</strong><code>doi</code>、<code>url</code>（<code>http://</code> 或 <code>https://</code>）、<code>provider</code>。</li>
+          <li><strong>编码与数量：</strong>包内有且仅有 1 个 <strong>UTF-8</strong> CSV（≤ 8 MiB，≤ 3,000 行，避免 GBK 或打入 <code>__MACOSX</code>）；ZIP 整包 ≤ 256 MiB、解压 ≤ 3 GiB、条目 ≤ 10,000 且文件名须为 UTF-8。</li>
+          <li><strong>原件文件：</strong>支持 <code>.pdf</code>、<code>.xml</code>、<code>.html</code> / <code>.htm</code>，单文件 ≤ 100 MiB 且校验真实文件头（后续解析目前支持 PDF）。</li>
+        </ul>
+        <details className="import-guide-example">
+          <summary>查看推荐包内目录结构</summary>
+          <pre><code>{`batch.zip
+├── manifest.csv
+└── files/
+    ├── paper_1.pdf
+    └── paper_2.html`}</code></pre>
+        </details>
+      </div>
       <div className="modal-actions"><Button type="button" variant="outline" onClick={close}>取消</Button><Button disabled={busy}>{busy ? "正在预检…" : "开始预检"}</Button></div>
     </form>
   </Modal>
