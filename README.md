@@ -4,7 +4,7 @@
 
 ## 本地启动
 
-需要 JDK 17、Maven、Node.js 22，以及支持 NVIDIA GPU 的 Docker Compose。复制 `.env.example` 到仓库根目录的 `.env`，将 `PAPERFLOW_DB_*` 填成旧项目的实际连接配置，将 `PAPERFLOW_LEGACY_STORAGE` 填成旧项目的 `DATA_ROOT`，并设置新版文件目录。示例里的 `127.0.0.1` 和 `/path/to/…` 要按部署替换。首次启动时填写管理员账号和至少 12 个字符的密码。账号建立后，可以从环境文件移除初始化密码。
+需要 JDK 17、Maven、Node.js 22，以及支持 NVIDIA GPU 的 Docker Compose。复制 `.env.example` 到仓库根目录的 `.env`，将 `PAPERFLOW_DB_*` 填成旧项目的实际连接配置，将 `PAPERFLOW_STORAGE` 填成历史文件目录（旧项目的 `DATA_ROOT`），并生成独立的 `PAPERFLOW_SETTINGS_SECRET`。示例里的 `127.0.0.1` 和 `/path/to/…` 要按部署替换。首次启动时填写管理员账号和至少 12 个字符的密码；账号建立后，可从 `.env` 移除初始化密码。可用 `python3 scripts/check_env.py` 校验 `.env` 与 `.env.example` 配置是否完整一致。
 
 从仓库根目录启动 AI Economist 的 MinerU 容器。Compose 使用本机预装模型的镜像 `nsfc-mineru-production:4.1.3-v2`，默认绑定宿主机 GPU 0。
 
