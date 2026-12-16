@@ -12,10 +12,27 @@ public record ServiceSettings(
         CausalConfig causal,
         ChatModelConfig chat,
         EmbeddingModelConfig embedding,
+        VectorConfig vector,
         Instant updatedAt,
         String updatedBy
 ) {
     private static final List<String> ALLOWED_TIERS = List.of("flash", "basic", "standard", "advanced");
+
+    public ServiceSettings(MineruConfig mineru, CausalConfig causal, ChatModelConfig chat,
+                           EmbeddingModelConfig embedding, Instant updatedAt, String updatedBy) {
+        this(mineru, causal, chat, embedding, new VectorConfig(false, "http://127.0.0.1:18004/v1",
+                "qwen3-embed-8b", 2048, ""), updatedAt, updatedBy);
+    }
+
+    public record VectorConfig(boolean enabled, String baseUrl, String model, int dimension, String apiKey) {
+        public VectorConfig {
+            baseUrl = parseHttpUri(baseUrl, "向量嵌入服务地址").toString();
+            model = model == null ? "" : model.strip();
+            if (model.isEmpty() || model.length() > 128) throw new IllegalArgumentException("向量嵌入模型名称无效");
+            if (dimension != 2048) throw new IllegalArgumentException("向量维度须为 2048");
+            apiKey = apiKey == null ? "" : apiKey.strip();
+        }
+    }
 
     public record MineruConfig(URI url, String tier, int timeoutSeconds) {
         public MineruConfig {

@@ -73,12 +73,16 @@ class ServiceSettingsTest {
                 new MineruUpdate("http://127.0.0.1:19002", "standard", 1800),
                 new CausalUpdate(true, "http://127.0.0.1:19003", "STANDARDIZED", 1500),
                 new ChatUpdate("https://api.deepseek.com/v1", "deepseek-chat", "sk-ds-secret9999", false, false, "AUTO"),
-                new EmbeddingUpdate("https://api.siliconflow.cn/v1", "BAAI/bge-m3", "sk-sf-secret8888", false)));
+                new EmbeddingUpdate("https://api.siliconflow.cn/v1", "BAAI/bge-m3", "sk-sf-secret8888", false),
+                new VectorUpdate(true, "http://127.0.0.1:19004/v1/", "qwen-test", "vector-secret-1234", false)));
 
         assertThat(saved.mineru().url().toString()).isEqualTo("http://127.0.0.1:19002");
         assertThat(saved.causal().enabled()).isTrue();
         assertThat(saved.chat().apiKey()).isEqualTo("sk-ds-secret9999");
         assertThat(saved.chat().enableThinking()).isFalse();
+        assertThat(saved.vector()).isEqualTo(new VectorConfig(true, "http://127.0.0.1:19004/v1", "qwen-test", 2048, "vector-secret-1234"));
+        assertThat(store.rawJson).contains("\"vector\"").doesNotContain("vector-secret-1234");
+        assertThat(audit.summaries.toString()).doesNotContain("vector-secret-1234");
         assertThat(store.rawJson).doesNotContain("sk-ds-secret9999").doesNotContain("sk-sf-secret8888");
         assertThat(audit.summaries.toString()).doesNotContain("sk-ds-secret9999").doesNotContain("sk-sf-secret8888");
 
@@ -88,6 +92,7 @@ class ServiceSettingsTest {
                 new ChatUpdate("https://api.deepseek.com/v1", "deepseek-chat", "", false, true, "THINKING_OBJECT"),
                 null));
         assertThat(kept.chat().apiKey()).isEqualTo("sk-ds-secret9999");
+        assertThat(kept.vector().apiKey()).isEqualTo("vector-secret-1234");
         assertThat(kept.chat().enableThinking()).isTrue();
         assertThat(kept.chat().thinkingStyle()).isEqualTo(ThinkingStyle.THINKING_OBJECT);
 
@@ -95,9 +100,12 @@ class ServiceSettingsTest {
         ServiceSettings local = service.update("admin", new UpdateCommand(
                 null, null,
                 new ChatUpdate("http://127.0.0.1:8000/v1", "Qwen3-32B", "", true, false, "AUTO"),
-                new EmbeddingUpdate("http://127.0.0.1:8001/v1", "bge-m3", "", true)));
+                new EmbeddingUpdate("http://127.0.0.1:8001/v1", "bge-m3", "", true),
+                new VectorUpdate(false, null, null, "", true)));
         assertThat(local.chat().apiKey()).isEmpty();
         assertThat(local.embedding().apiKey()).isEmpty();
+        assertThat(local.vector().apiKey()).isEmpty();
+        assertThat(local.vector().enabled()).isFalse();
         assertThat(local.chat().thinkingStyle().effectiveStyle(local.chat().baseUrl(), local.chat().model()))
                 .isEqualTo(ThinkingStyle.CHAT_TEMPLATE_KWARGS);
 

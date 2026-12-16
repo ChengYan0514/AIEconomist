@@ -38,6 +38,7 @@ class EnvConfigDriftTest {
         for (String relative : List.of(
                 "backend/src/main/resources/application.yml",
                 "backend/src/main/java/com/paperflow/main/SettingsConfiguration.java",
+                "backend/src/main/java/com/paperflow/main/VectorConfiguration.java",
                 "compose.yaml")) {
             collectMatches(repoRoot.resolve(relative), SPRING_PLACEHOLDER, referenced);
         }

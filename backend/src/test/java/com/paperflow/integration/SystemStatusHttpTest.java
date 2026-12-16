@@ -62,9 +62,12 @@ class SystemStatusHttpTest {
             assertThat(checkMap.get(dep).path("state").asText()).isEqualTo("HEALTHY");
         }
         assertThat(checkMap.get("CAUSAL_ENGINE").path("state").asText()).isEqualTo("NOT_CHECKED");
+        assertThat(checkMap.get("MILVUS").path("state").asText()).isEqualTo("NOT_CHECKED");
+        assertThat(checkMap.get("VECTOR_EMBEDDING").path("state").asText()).isEqualTo("NOT_CHECKED");
         var config = response.path("configuration");
         assertKeys(config, "version", "maxOriginalBytes", "maxZipBytes", "maxJobTargets",
-                "causalEnabled", "causalDefaultMode", "causalMaxBatchTargets");
+                "causalEnabled", "causalDefaultMode", "causalMaxBatchTargets",
+                "vectorEnabled", "vectorCollectionName", "vectorModel", "vectorDimension");
         assertThat(config.path("version").asText()).matches("\\d+\\.\\d+\\.\\d+.*");
         assertThat(config.path("maxOriginalBytes").asLong()).isEqualTo(104857600);
         assertThat(config.path("maxZipBytes").asLong()).isEqualTo(157286400);
@@ -72,6 +75,8 @@ class SystemStatusHttpTest {
         assertThat(config.path("causalEnabled").asBoolean()).isFalse();
         assertThat(config.path("causalDefaultMode").asText()).isEqualTo("RAW");
         assertThat(config.path("causalMaxBatchTargets").asInt()).isEqualTo(500);
+        assertThat(config.path("vectorEnabled").asBoolean()).isFalse();
+        assertThat(config.path("vectorDimension").asInt()).isEqualTo(2048);
         assertThat(response.toString()).doesNotContain(fixture.mineru(), fixture.jdbcUrl(), fixture.snapshot(),
                 fixture.storage().toString(), "workspace-test-password");
         assertThat(fixture.storage()).isDirectoryContaining(path -> path.equals(fixture.storage().resolve("original")));
@@ -169,7 +174,7 @@ class SystemStatusHttpTest {
             assertThat(result.put(check.path("dependency").asText(), check)).isNull();
         });
         assertThat(result.keySet()).containsExactlyInAnyOrder(
-                "POSTGRESQL", "MINERU", "STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE", "CAUSAL_ENGINE");
+                "POSTGRESQL", "MINERU", "STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE", "CAUSAL_ENGINE", "MILVUS", "VECTOR_EMBEDDING");
         return result;
     }
 

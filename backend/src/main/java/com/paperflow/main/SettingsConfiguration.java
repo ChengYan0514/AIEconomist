@@ -46,7 +46,12 @@ class SettingsConfiguration {
             @Value("${CAUSAL_THINKING_STYLE:AUTO}") String thinkingStyle,
             @Value("${CAUSAL_EMBEDDING_BASE_URL:}") String embBaseUrl,
             @Value("${CAUSAL_EMBEDDING_MODEL:}") String embModel,
-            @Value("${CAUSAL_EMBEDDING_API_KEY:}") String embApiKey
+            @Value("${CAUSAL_EMBEDDING_API_KEY:}") String embApiKey,
+            @Value("${PAPERFLOW_VECTOR_ENABLED:false}") boolean vectorEnabled,
+            @Value("${VECTOR_EMBEDDING_BASE_URL:http://127.0.0.1:18004/v1}") String vectorUrl,
+            @Value("${VECTOR_EMBEDDING_MODEL:qwen3-embed-8b}") String vectorModel,
+            @Value("${VECTOR_EMBEDDING_DIM:2048}") int vectorDim,
+            @Value("${VECTOR_EMBEDDING_API_KEY:}") String vectorKey
     ) {
         int mineruSeconds = (int) Math.max(10, Math.min(86400, workspace.mineruTimeout().toSeconds()));
         ServiceSettings defaults = new ServiceSettings(
@@ -55,7 +60,7 @@ class SettingsConfiguration {
                 new ChatModelConfig(chatBaseUrl, chatModel, chatApiKey, enableThinking,
                         ThinkingStyle.parse(thinkingStyle, ThinkingStyle.AUTO)),
                 new EmbeddingModelConfig(embBaseUrl, embModel, embApiKey),
-                null, null);
+                new VectorConfig(vectorEnabled, vectorUrl, vectorModel, vectorDim, vectorKey), null, null);
         return new ServiceSettingsService(store, defaults, secrets, json, audit, transactions);
     }
 

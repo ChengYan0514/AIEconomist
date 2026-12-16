@@ -5,6 +5,7 @@ import com.paperflow.paper.manage.PaperService;
 import com.paperflow.paper.model.Paper;
 import com.paperflow.paper.model.PaperFilter;
 import com.paperflow.paper.model.PaperMetadata;
+import com.paperflow.vector.VectorSearchService;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -18,11 +19,13 @@ public class PaperController {
     private final PaperService papers;
     private final FileStorage files;
     private final AuditAttempt audit;
+    private final VectorSearchService vectors;
 
-    public PaperController(PaperService papers, FileStorage files, AuditAttempt audit) {
+    public PaperController(PaperService papers, FileStorage files, AuditAttempt audit, VectorSearchService vectors) {
         this.papers = papers;
         this.files = files;
         this.audit = audit;
+        this.vectors = vectors;
     }
 
     record MetadataRequest(String sourceId, Integer year, String title, String authors, String doi, String url,
@@ -36,7 +39,7 @@ public class PaperController {
     @GetMapping
     Page<PaperView> list(@ModelAttribute PaperFilters criteria,
                         @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        PaperFilter filter = criteria.toFilter();
+        PaperFilter filter = criteria.toFilter(vectors.collection());
         var rows = papers.list(filter, Page.offset(page, size), size).stream()
                 .map(paper -> PaperView.from(paper, paper.originalPath() != null)).toList();
         return new Page<>(rows, page, size, papers.count(filter));
@@ -87,6 +90,6 @@ public class PaperController {
     }
 
     private PaperView view(Paper paper) {
-        return PaperView.from(paper, files.originalAvailable(paper));
+        return PaperView.from(paper, files.originalAvailable(paper), vectors.detail(paper.paperId()));
     }
 }

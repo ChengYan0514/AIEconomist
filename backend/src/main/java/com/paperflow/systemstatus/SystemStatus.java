@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 public final class SystemStatus implements AutoCloseable {
     public static final Duration CHECK_TIMEOUT = Duration.ofSeconds(2);
 
-    public enum Dependency { POSTGRESQL, MINERU, STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE }
+    public enum Dependency { POSTGRESQL, MINERU, STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE, MILVUS, VECTOR_EMBEDDING }
     public enum State { HEALTHY, UNAVAILABLE, NOT_CHECKED }
 
     @FunctionalInterface
@@ -34,7 +34,8 @@ public final class SystemStatus implements AutoCloseable {
     public record Result(Dependency dependency, State state, Instant checkedAt, String message) {}
     public record Configuration(
             String version, long maxOriginalBytes, long maxZipBytes, int maxJobTargets,
-            boolean causalEnabled, String causalDefaultMode, int causalMaxBatchTargets
+            boolean causalEnabled, String causalDefaultMode, int causalMaxBatchTargets,
+            boolean vectorEnabled, String vectorCollectionName, String vectorModel, int vectorDimension
     ) {}
     public record Report(List<Result> checks, Configuration configuration) {}
 

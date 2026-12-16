@@ -30,14 +30,14 @@ class CausalStatusTest {
     void enrichesPaperCausalClaimsWithoutOverridingActiveStatuses() {
         var base = new Paper("p1", false, "S1", "Journal", 2024, "Title", "Alice", null, null, null,
                 "a.pdf", "v2/a.pdf", "PDF", 10L, 1, 1, false, "W1", null, null,
-                PaperStatus.PUBLISHED, CausalStatus.NOT_EXTRACTED, 0, OffsetDateTime.now());
+                PaperStatus.PUBLISHED, CausalStatus.NOT_EXTRACTED, 0, OffsetDateTime.now(), null, null, null);
         var extracted = base.withCausalClaims(4);
         assertThat(extracted.causalStatus()).isEqualTo(CausalStatus.EXTRACTED);
         assertThat(extracted.causalClaimCount()).isEqualTo(4);
 
         var pending = new Paper("p2", false, "S1", "Journal", 2024, "Title", "Alice", null, null, null,
                 "a.pdf", "v2/a.pdf", "PDF", 10L, 1, 1, false, "W2", null, null,
-                PaperStatus.PUBLISHED, CausalStatus.PENDING_REVIEW, 0, OffsetDateTime.now());
+                PaperStatus.PUBLISHED, CausalStatus.PENDING_REVIEW, 0, OffsetDateTime.now(), null, null, null);
         var pendingWithClaims = pending.withCausalClaims(2);
         assertThat(pendingWithClaims.causalStatus()).isEqualTo(CausalStatus.PENDING_REVIEW);
         assertThat(pendingWithClaims.causalClaimCount()).isEqualTo(2);

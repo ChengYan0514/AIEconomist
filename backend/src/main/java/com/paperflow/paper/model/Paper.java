@@ -1,5 +1,7 @@
 package com.paperflow.paper.model;
 
+import com.paperflow.vector.model.VectorStatus;
+
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -8,7 +10,8 @@ public record Paper(
         String title, String authors, String doi, String url, String provider, String originalName,
         String originalPath, String originalType, Long originalSize, long revision, long version,
         boolean archived, String matchedWorkId, UUID latestParseId, UUID publishedParseId,
-        PaperStatus status, CausalStatus causalStatus, int causalClaimCount, OffsetDateTime updatedAt
+        PaperStatus status, CausalStatus causalStatus, int causalClaimCount, OffsetDateTime updatedAt,
+        VectorStatus vectorStatus, Integer vectorChunkCount, OffsetDateTime vectorizedAt
 ) {
     public boolean usesLegacyFile() {
         return legacy && revision == 0;
@@ -30,6 +33,7 @@ public record Paper(
                 ? causalStatus : CausalStatus.EXTRACTED;
         return new Paper(paperId, legacy, sourceId, sourceName, year, title, authors, doi, url, provider,
                 originalName, originalPath, originalType, originalSize, revision, version, archived,
-                matchedWorkId, latestParseId, publishedParseId, status, resolved, claimCount, updatedAt);
+                matchedWorkId, latestParseId, publishedParseId, status, resolved, claimCount, updatedAt,
+                vectorStatus, vectorChunkCount, vectorizedAt);
     }
 }

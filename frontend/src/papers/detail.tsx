@@ -10,6 +10,7 @@ import { usePermissions } from "../permissions"
 import { navigate } from "../router"
 import type { Job, JobKind, Page, Paper, PaperBlock, PaperJobRecord } from "../types"
 import { MetadataForm, ReplaceOriginal } from "./forms"
+import { PaperVectorPanel } from "./vector"
 import { OriginalPreview } from "./original-preview"
 
 export function PaperDetail({ id }: { id: string }) {
@@ -117,6 +118,7 @@ export function PaperDetail({ id }: { id: string }) {
             <p className="muted text-sm leading-relaxed">可以使用所选期刊的作品元数据匹配此论文。</p>}
           {canJob("MATCH") && !paper.archived && !paper.matchedWorkId && <Button className="mt-3 w-full" type="button" variant="outline" disabled={busy} onClick={() => start("MATCH")}>匹配论文</Button>}
         </section>
+        <PaperVectorPanel paper={paper} changed={result.reload} />
         {can("CAUSAL_READ") && <CausalPaperCard paper={paper} canExtract={can("CAUSAL_EXTRACT")} />}
       </aside>
     </div>

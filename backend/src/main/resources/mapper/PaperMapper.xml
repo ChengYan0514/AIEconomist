@@ -50,18 +50,44 @@
             </otherwise>
         </choose>
     </sql>
+    <sql id="noVectorStatus">
+        NULL::varchar AS vector_status, NULL::integer AS vector_chunk_count, NULL::timestamptz AS vectorized_at
+    </sql>
+    <sql id="vectorProjection">
+        <choose>
+            <when test="filter.vectorCollection != null">
+                vs.vector_status,
+                CASE WHEN vs.vector_status = 'INDEXED' THEN v.chunk_count END AS vector_chunk_count,
+                CASE WHEN vs.vector_status = 'INDEXED' THEN v.vectorized_at END AS vectorized_at
+            </when>
+            <otherwise><include refid="noVectorStatus"/></otherwise>
+        </choose>
+    </sql>
     <sql id="readWithSource">
         SELECT p.paper_id, p.legacy, p.source_id, os.display_name AS source_name, p.year,
                p.title, p.authors, p.doi, p.url, p.provider, p.original_name,
                p.original_path, p.original_type, p.original_size, p.revision,
                p.version, p.archived, p.matched_work_id, p.latest_parse_id,
-               p.published_parse_id, p.status, <include refid="causalFields"/>, p.updated_at
+               p.published_parse_id, p.status, <include refid="causalFields"/>, p.updated_at, <include refid="noVectorStatus"/>
         FROM v2_paper_read p
         LEFT JOIN ${schema}.sources os ON os.id = p.source_id
         <include refid="causalJoins"/>
     </sql>
+    <sql id="vectorFilterJoin">
+        <if test="filter.vectorCollection != null">
+            LEFT JOIN v2_paper_vector v USING (paper_id)
+            CROSS JOIN LATERAL (
+                SELECT <include refid="com.paperflow.adapters.persistence.VectorMapper.status">
+                    <property name="collectionParam" value="#{filter.vectorCollection}"/>
+                </include> AS vector_status
+            ) vs
+        </if>
+    </sql>
     <sql id="filter">
         WHERE p.archived = #{filter.archived}
+        <if test="filter.vectorStatus != null">
+            AND vs.vector_status = #{filter.vectorStatus}
+        </if>
         <if test="filter.q != null">
             AND (strpos(lower(p.title), lower(#{filter.q})) &gt; 0
               OR strpos(lower(p.paper_id), lower(#{filter.q})) &gt; 0
@@ -129,8 +155,9 @@
             SELECT p.paper_id, p.legacy, p.source_id, p.year, p.title, p.authors, p.doi, p.url, p.provider,
                    p.original_name, p.original_path, p.original_type, p.original_size, p.revision,
                    p.version, p.archived, p.matched_work_id, p.latest_parse_id, p.published_parse_id,
-                   p.status, p.updated_at
+                   p.status, p.updated_at, <include refid="vectorProjection"/>
             FROM v2_paper_read p
+            <include refid="vectorFilterJoin"/>
             <include refid="filter"/>
             ORDER BY p.updated_at DESC NULLS LAST, p.paper_id
             OFFSET #{offset} LIMIT #{size}
@@ -139,7 +166,7 @@
                p.title, p.authors, p.doi, p.url, p.provider, p.original_name,
                p.original_path, p.original_type, p.original_size, p.revision,
                p.version, p.archived, p.matched_work_id, p.latest_parse_id,
-               p.published_parse_id, p.status, <include refid="causalFields"/>, p.updated_at
+               p.published_parse_id, p.status, <include refid="causalFields"/>, p.updated_at, p.vector_status, p.vector_chunk_count, p.vectorized_at
         FROM page_rows p
         LEFT JOIN ${schema}.sources os ON os.id = p.source_id
         <include refid="causalJoins"/>
@@ -150,14 +177,15 @@
                p.title, p.authors, p.doi, p.url, p.provider, p.original_name,
                p.original_path, p.original_type, p.original_size, p.revision,
                p.version, p.archived, p.matched_work_id, p.latest_parse_id,
-               p.published_parse_id, p.status, NULL::varchar AS causal_status, 0::int AS causal_claim_count, p.updated_at
+               p.published_parse_id, p.status, NULL::varchar AS causal_status, 0::int AS causal_claim_count, p.updated_at, <include refid="noVectorStatus"/>
         FROM v2_paper_read p
         LEFT JOIN ${schema}.sources os ON os.id = p.source_id
+        <include refid="vectorFilterJoin"/>
         <include refid="filter"/>
         ORDER BY p.updated_at DESC NULLS LAST, p.paper_id
     </select>
     <select id="countWithClaims" resultType="long">
-        SELECT count(*) FROM v2_paper_read p <include refid="filter"/>
+        SELECT count(*) FROM v2_paper_read p <if test="filter.vectorStatus != null"><include refid="vectorFilterJoin"/></if> <include refid="filter"/>
     </select>
     <select id="atSourceYear" resultType="com.paperflow.paper.manage.PaperStore$IdentityRow">
         SELECT paper_id, title, authors FROM v2_paper

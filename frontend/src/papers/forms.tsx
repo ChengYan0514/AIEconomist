@@ -130,6 +130,8 @@ export function ReplaceOriginal({ paper, close, done }: { paper: Paper; close: (
 
 export function ProcessPapers({ ids, defaultSourceId = "", close }: { ids: string[]; defaultSourceId?: string; close: () => void }) {
   const { canJob } = usePermissions()
+  const stages = (["PARSE", "PUBLISH", "MATCH", "VECTORIZE"] as const).filter(canJob)
+  const [kind, setKind] = useState<JobKind>(stages[0] ?? "VECTORIZE")
   const [byRange, setByRange] = useState(ids.length === 0)
   const [source, setSource] = useState(defaultSourceId)
   const [busy, setBusy] = useState(false)
@@ -137,13 +139,13 @@ export function ProcessPapers({ ids, defaultSourceId = "", close }: { ids: strin
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
-    const kind = fields.get("kind") as JobKind
+    const force = kind === "VECTORIZE" && fields.get("force") === "on"
     const from = fields.get("yearFrom")
     const to = fields.get("yearTo")
     const scope = byRange ? { sourceId: source, yearFrom: from ? Number(from) : undefined, yearTo: to ? Number(to) : undefined } : { paperIds: ids }
     setBusy(true); setError("")
     try {
-      const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify({ kind, ...scope }) })
+      const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify({ kind, ...scope, force }) })
       close()
       navigate(jobPath(job.jobId))
     } catch (reason) { setError(errorMessage(reason)) }
@@ -152,7 +154,8 @@ export function ProcessPapers({ ids, defaultSourceId = "", close }: { ids: strin
   return <Modal title="提交论文处理" description="选择阶段和目标。提交后，可在「导入与处理」查看逐项结果。" onClose={close}>
     <form className="modal-body form-stack" onSubmit={submit}>
       {error && <Notice error>{error}</Notice>}
-      <label>处理阶段<select className="field" name="kind">{(["PARSE", "PUBLISH", "MATCH"] as const).filter(canJob).map((kind) => <option key={kind} value={kind}>{jobKinds[kind]}</option>)}</select></label>
+      <label>处理阶段<select className="field" name="kind" value={kind} onChange={(event) => setKind(event.target.value as JobKind)}>{stages.map((kind) => <option key={kind} value={kind}>{jobKinds[kind]}</option>)}</select></label>
+      {kind === "VECTORIZE" && <label className="flex gap-2 items-center"><input type="checkbox" name="force" />强制重算已有向量</label>}
       <div className="segmented">
         <button type="button" aria-pressed={!byRange} onClick={() => setByRange(false)} disabled={!ids.length}>所选论文 {ids.length > 0 && <>({ids.length})</>}</button>
         <button type="button" aria-pressed={byRange} onClick={() => setByRange(true)}>按期刊处理</button>

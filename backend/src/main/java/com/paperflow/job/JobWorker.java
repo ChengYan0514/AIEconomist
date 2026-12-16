@@ -90,6 +90,7 @@ public final class JobWorker {
             case PARSE -> parse(item, actor, claim);
             case PUBLISH -> publish(item, actor, claim);
             case MATCH -> match(item, actor, claim);
+            case VECTORIZE, VECTOR_SYNC -> throw new IllegalStateException("Vector jobs require the vector worker");
             case METADATA -> {
                 JobRequest request = json.read(item.input(), JobRequest.class);
                 long imported = openAlex.importWorks(request.sourceId(), request.yearFrom(), request.yearTo(), claim);

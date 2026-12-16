@@ -23,6 +23,7 @@ export type Session = {
 const jobPermissions: Record<JobKind, Permission> = {
   ORIGINAL_IMPORT: "PAPER_WRITE", PARSE: "PDF_PARSE", PUBLISH: "FULL_TEXT_IMPORT",
   MATCH: "OPENALEX_MANAGE", METADATA: "OPENALEX_MANAGE",
+  VECTORIZE: "FULL_TEXT_IMPORT", VECTOR_SYNC: "FULL_TEXT_IMPORT",
 }
 
 export function hasAdminPermission(permissions: Permission[]) {
@@ -38,7 +39,7 @@ export function usePermissions() {
   return {
     can,
     canJob,
-    canProcess: canJob("PARSE") || canJob("PUBLISH") || canJob("MATCH"),
+    canProcess: canJob("PARSE") || canJob("PUBLISH") || canJob("MATCH") || canJob("VECTORIZE"),
     hasAdminAccess: hasAdminPermission(permissions),
   }
 }

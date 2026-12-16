@@ -18,7 +18,13 @@ public final class ServiceSettingsService {
     public record ChatUpdate(String baseUrl, String model, String apiKey, boolean clearApiKey,
                              Boolean enableThinking, String thinkingStyle) {}
     public record EmbeddingUpdate(String baseUrl, String model, String apiKey, boolean clearApiKey) {}
-    public record UpdateCommand(MineruUpdate mineru, CausalUpdate causal, ChatUpdate chat, EmbeddingUpdate embedding) {}
+    public record VectorUpdate(Boolean enabled, String baseUrl, String model, String apiKey, boolean clearApiKey) {}
+    public record UpdateCommand(MineruUpdate mineru, CausalUpdate causal, ChatUpdate chat,
+                                EmbeddingUpdate embedding, VectorUpdate vector) {
+        public UpdateCommand(MineruUpdate mineru, CausalUpdate causal, ChatUpdate chat, EmbeddingUpdate embedding) {
+            this(mineru, causal, chat, embedding, null);
+        }
+    }
 
     private final ServiceSettingsStore store;
     private final ServiceSettings defaults;
@@ -49,7 +55,7 @@ public final class ServiceSettingsService {
         }
     }
 
-    public ServiceSettings update(String actor, UpdateCommand cmd) {
+    public synchronized ServiceSettings update(String actor, UpdateCommand cmd) {
         if (cmd == null) throw new IllegalArgumentException("配置内容不能为空");
         ServiceSettings prev = current();
         ServiceSettings next = merge(prev, cmd);
@@ -59,22 +65,16 @@ public final class ServiceSettingsService {
             audit.record(actor, "SERVICE_SETTINGS_UPDATE", "SERVICE_SETTINGS", "service_config",
                     AuditOutcome.SUCCEEDED, auditSummary(next));
         });
-        synchronized (this) {
-            cached = loadEffective();
-            return cached;
-        }
+        cached = loadEffective();
+        return cached;
     }
 
     public String resolveChatApiKey(String candidate, boolean clearApiKey) {
-        if (clearApiKey) return "";
-        if (candidate != null && !candidate.isBlank()) return candidate.strip();
-        return current().chat().apiKey();
+        return resolveKey(candidate, clearApiKey, current().chat().apiKey());
     }
 
     public String resolveEmbeddingApiKey(String candidate, boolean clearApiKey) {
-        if (clearApiKey) return "";
-        if (candidate != null && !candidate.isBlank()) return candidate.strip();
-        return current().embedding().apiKey();
+        return resolveKey(candidate, clearApiKey, current().embedding().apiKey());
     }
 
     private ServiceSettings loadEffective() {
@@ -88,7 +88,8 @@ public final class ServiceSettingsService {
             CausalConfig causal = readCausal(root.path("causal"));
             ChatModelConfig chat = readChat(root.path("chat"));
             EmbeddingModelConfig emb = readEmbedding(root.path("embedding"));
-            return new ServiceSettings(mineru, causal, chat, emb, stored.updatedAt(), stored.updatedBy());
+            var vector = StoredVectorSettings.read(root.path("vector"), defaults.vector(), secrets);
+            return new ServiceSettings(mineru, causal, chat, emb, vector, stored.updatedAt(), stored.updatedBy());
         } catch (Exception ignored) {
             return defaults;
         }
@@ -149,7 +150,11 @@ public final class ServiceSettingsService {
                 cmd.embedding().baseUrl() != null ? cmd.embedding().baseUrl() : prev.embedding().baseUrl(),
                 cmd.embedding().model() != null ? cmd.embedding().model() : prev.embedding().model(),
                 resolveKey(cmd.embedding().apiKey(), cmd.embedding().clearApiKey(), prev.embedding().apiKey()));
-        return new ServiceSettings(m, c, ch, em, prev.updatedAt(), prev.updatedBy());
+        return new ServiceSettings(m, c, ch, em, StoredVectorSettings.merge(prev.vector(), cmd.vector()), prev.updatedAt(), prev.updatedBy());
+    }
+
+    public VectorConfig vectorForProbe(VectorUpdate update) {
+        return StoredVectorSettings.merge(current().vector(), update);
     }
 
     private String encodeStored(ServiceSettings s) {
@@ -162,6 +167,7 @@ public final class ServiceSettingsService {
                 "enableThinking", s.chat().enableThinking(), "thinkingStyle", s.chat().thinkingStyle().name()));
         root.put("embedding", Map.of("baseUrl", s.embedding().baseUrl(), "model", s.embedding().model(),
                 "apiKeyEnc", secrets.encrypt(s.embedding().apiKey())));
+        root.put("vector", StoredVectorSettings.encode(s.vector(), secrets));
         try { return json.writeValueAsString(root); } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
@@ -176,10 +182,12 @@ public final class ServiceSettingsService {
         summary.put("chatThinkingStyle", s.chat().thinkingStyle().name());
         summary.put("embeddingBaseUrl", s.embedding().baseUrl());
         summary.put("embeddingModel", s.embedding().model());
+        summary.put("vectorEnabled", s.vector().enabled());
+        summary.put("vectorModel", s.vector().model());
         return summary;
     }
 
-    private static String resolveKey(String incoming, boolean clear, String previous) {
+    static String resolveKey(String incoming, boolean clear, String previous) {
         if (clear) return "";
         return incoming != null && !incoming.isBlank() ? incoming.strip() : previous;
     }

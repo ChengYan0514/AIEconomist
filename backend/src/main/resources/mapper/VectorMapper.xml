@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.paperflow.adapters.persistence.VectorMapper">
+    <sql id="snapshot">
+        md5(p.revision::text || '|' || COALESCE(p.published_parse_id::text, '') || '|' ||
+            COALESCE(p.source_id, '') || '|' || COALESCE(p.year::text, '0') || '|' || COALESCE(btrim(p.doi), ''))
+    </sql>
+    <sql id="eligible">NOT p.archived AND p.status = 'PUBLISHED'</sql>
+    <sql id="status">
+        CASE
+            WHEN (<include refid="com.paperflow.adapters.persistence.VectorMapper.eligible"/>) AND EXISTS (
+                SELECT 1 FROM v2_job_item i WHERE i.paper_id = p.paper_id AND i.kind = 'VECTORIZE'
+                    AND i.kind != 'ORIGINAL_IMPORT' AND i.state IN ('QUEUED', 'RUNNING')
+            ) THEN 'VECTORIZING'
+            WHEN v.state = 'INDEXED' AND (NOT (<include refid="com.paperflow.adapters.persistence.VectorMapper.eligible"/>) OR v.collection_name != ${collectionParam}
+                OR v.snapshot_hash != <include refid="com.paperflow.adapters.persistence.VectorMapper.snapshot"/>) THEN 'STALE'
+            WHEN NOT (<include refid="com.paperflow.adapters.persistence.VectorMapper.eligible"/>) THEN 'PREREQUISITE_MISSING'
+            WHEN v.state = 'INDEXED' THEN 'INDEXED'
+            WHEN v.state = 'FAILED' AND v.snapshot_hash = <include refid="com.paperflow.adapters.persistence.VectorMapper.snapshot"/> THEN 'FAILED'
+            ELSE 'UNINDEXED'
+        END
+    </sql>
+    <sql id="idArray">
+        #{ids,typeHandler=com.paperflow.adapters.persistence.PgVarcharArrayTypeHandler}
+    </sql>
+    <sql id="join">
+        FROM v2_paper_read p LEFT JOIN v2_paper_vector v USING (paper_id)
+    </sql>
+    <select id="details" resultType="com.paperflow.vector.model.VectorRows$Detail">
+        SELECT p.paper_id, <include refid="status"><property name="collectionParam" value="#{collection}"/></include> AS vector_status,
+            v.source, COALESCE(v.chunk_count, 0) AS vector_chunk_count, COALESCE(v.collection_name, #{collection}) AS collection_name,
+            v.model_name, v.vectorized_at, v.last_error, COALESCE(v.cleanup_pending, false) AS cleanup_pending
+        <include refid="join"/> WHERE p.paper_id = ANY(<include refid="idArray"/>)
+    </select>
+    <select id="counts" resultType="com.paperflow.vector.model.VectorRows$Count">
+        SELECT <include refid="status"><property name="collectionParam" value="#{collection}"/></include> AS status, count(*) AS total
+        <include refid="join"/> GROUP BY 1
+    </select>
+    <sql id="snapshotFields">
+        p.paper_id, p.legacy, p.source_id, p.year, p.doi, p.revision, p.published_parse_id,
+        (<include refid="eligible"/>) AS eligible, p.matched_work_id, p.version,
+        <include refid="snapshot"/> AS snapshot_hash, COALESCE(v.vector_version, 0) AS vector_version,
+        v.state AS vector_state, v.source AS vector_source, v.chunk_prefix, COALESCE(v.chunk_count, 0) AS chunk_count,
+        v.snapshot_hash AS stored_snapshot, v.content_hash, v.collection_name, v.model_name, v.cleanup_targets::text AS cleanup_targets
+    </sql>
+    <select id="snapshots" resultType="com.paperflow.vector.model.VectorRows$PaperSnapshot">
+        SELECT <include refid="snapshotFields"/>
+        <include refid="join"/> WHERE p.paper_id = ANY(<include refid="idArray"/>)
+    </select>
+    <select id="syncCandidates" resultType="com.paperflow.vector.model.VectorRows$PaperSnapshot">
+        SELECT <include refid="snapshotFields"/>
+        <include refid="join"/> WHERE v.paper_id IS NULL AND (<include refid="eligible"/>)
+        <if test="after != null">AND p.paper_id &gt; #{after}</if>
+        ORDER BY p.paper_id LIMIT #{limit}
+    </select>
+    <select id="publishedBlocks" resultType="com.paperflow.vector.model.VectorRows$BlockRow">
+        SELECT a.paper_id, b.sequence, b.block_type AS type,
+            CASE WHEN b.block_type IN ('table', 'image', 'figure', 'equation', 'interline_equation') THEN
+                COALESCE((SELECT string_agg(caption, ' ' ORDER BY ord)
+                    FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(b.attributes->'captions') = 'array'
+                        THEN b.attributes->'captions' ELSE '[]'::jsonb END) WITH ORDINALITY AS c(caption, ord)
+                    WHERE length(btrim(caption)) > 0),
+                    CASE WHEN jsonb_typeof(b.attributes->'captions') = 'string'
+                        THEN NULLIF(btrim(b.attributes->>'captions'), '') END,
+                    NULLIF(btrim(b.attributes->>'table_caption'), ''), NULLIF(btrim(b.attributes->>'image_caption'), ''),
+                    NULLIF(btrim(b.attributes->>'img_caption'), ''), b.body)
+            ELSE b.body END AS text
+        FROM v2_content_block b JOIN v2_parse_artifact a USING (parse_id)
+        WHERE b.parse_id = ANY(ARRAY[
+            <foreach collection="parseIds" item="id" separator=",">CAST(#{id} AS uuid)</foreach>
+        ])
+        AND b.block_type NOT IN ('discarded', 'reference', 'references', 'header', 'footer', 'page_number', 'page_footnote', 'footnote')
+        ORDER BY a.paper_id, b.sequence
+    </select>
+    <select id="legacyBlocks" resultType="com.paperflow.vector.model.VectorRows$BlockRow">
+        SELECT b.file_id AS paper_id, b.block_seq AS sequence, b.block_type AS type,
+            COALESCE(NULLIF(bi.image_caption, ''), NULLIF(bt.table_caption, ''), b.block_text) AS text
+        FROM block b
+        LEFT JOIN block_image bi USING (block_id)
+        LEFT JOIN block_table bt USING (block_id)
+        WHERE b.file_id = ANY(<include refid="idArray"/>)
+        AND b.block_type NOT IN ('discarded', 'reference', 'references', 'header', 'footer', 'page_number', 'page_footnote', 'footnote')
+        ORDER BY b.file_id, b.block_seq
+    </select>
+    <sql id="keyFilter">
+        WHERE (p.paper_id = ANY(<include refid="idArray"/>) OR p.matched_work_id = ANY(<include refid="idArray"/>))
+    </sql>
+    <select id="searchPapers" resultType="com.paperflow.vector.model.VectorRows$SearchPaper">
+        SELECT p.paper_id, p.matched_work_id, p.title, p.authors, p.revision, p.published_parse_id,
+            v.source, v.chunk_prefix, v.chunk_count
+        <include refid="join"/> <include refid="keyFilter"/>
+        AND (<include refid="eligible"/>) AND v.state = 'INDEXED' AND v.collection_name = #{collection}
+        AND v.snapshot_hash = <include refid="snapshot"/>
+    </select>
+    <select id="keyOwners" resultType="com.paperflow.vector.model.VectorRows$SearchPaper">
+        SELECT p.paper_id, CASE WHEN p.legacy THEN p.matched_work_id END AS matched_work_id, p.title, p.authors, p.revision, p.published_parse_id,
+            NULL::varchar AS source, NULL::varchar AS chunk_prefix, 0 AS chunk_count
+        FROM v2_paper_read p <include refid="keyFilter"/>
+    </select>
+    <select id="lockPapers" resultType="string">
+        SELECT paper_id FROM v2_paper WHERE paper_id = ANY(<include refid="idArray"/>)
+        ORDER BY paper_id FOR UPDATE
+    </select>
+    <sql id="itemFields">
+        job_id, kind, sequence, target, paper_id, file_revision, record_version,
+        input::text AS input, state, message, result::text AS result
+    </sql>
+    <select id="claim" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
+        WITH chosen AS (
+            SELECT i.job_id, i.sequence FROM v2_job_item i JOIN v2_job j USING (job_id)
+            WHERE i.state = 'QUEUED' AND i.kind = #{kind}
+            ORDER BY j.created_at, i.sequence, i.job_id LIMIT #{limit} FOR UPDATE OF i SKIP LOCKED
+        ), claimed AS (
+            UPDATE v2_job_item i SET state = 'RUNNING', claim_until = clock_timestamp() + interval '180 seconds',
+                result = CASE WHEN i.kind = 'VECTORIZE' THEN jsonb_build_object(
+                    'pendingPrefix', i.paper_id || ':v3:' || left(gen_random_uuid()::text, 8) || ':',
+                    'collectionName', CAST(#{collection} AS text)) ELSE i.result END
+            FROM chosen c WHERE i.job_id = c.job_id AND i.sequence = c.sequence
+            RETURNING i.*
+        ) SELECT <include refid="itemFields"/> FROM claimed
+    </select>
+    <select id="expire" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
+        UPDATE v2_job_item SET state = 'FAILED', claim_until = NULL, finished_at = now(), message = '任务执行中断，可重试'
+        WHERE state = 'RUNNING' AND claim_until &lt;= clock_timestamp() AND kind IN ('VECTORIZE', 'VECTOR_SYNC')
+        RETURNING <include refid="itemFields"/>
+    </select>
+    <sql id="batchRows">
+        unnest(#{rows,typeHandler=com.paperflow.adapters.persistence.PgJsonbArrayTypeHandler}) AS r(payload)
+        CROSS JOIN LATERAL jsonb_to_record(r.payload)
+    </sql>
+    <sql id="jobKeys">
+        <include refid="batchRows"/> AS x("jobId" uuid, sequence integer)
+    </sql>
+    <select id="lockClaims" resultType="com.paperflow.job.JobItem" flushCache="true">
+        SELECT i.job_id, i.kind, i.sequence, i.target, i.paper_id, i.file_revision, i.record_version,
+            i.input::text, i.state, i.message, i.result::text
+        FROM <include refid="jobKeys"/> JOIN v2_job_item i ON i.job_id = x."jobId" AND i.sequence = x.sequence
+        WHERE i.state = 'RUNNING' AND i.claim_until &gt; clock_timestamp()
+        ORDER BY i.job_id, i.sequence FOR UPDATE OF i
+    </select>
+    <update id="extendClaims">
+        UPDATE v2_job_item i SET claim_until = clock_timestamp() + interval '180 seconds'
+        FROM <include refid="jobKeys"/>
+        WHERE i.job_id = x."jobId" AND i.sequence = x.sequence
+            AND i.state = 'RUNNING' AND i.claim_until &gt; clock_timestamp()
+    </update>
+    <update id="finish">
+        UPDATE v2_job_item i SET state = x.state, claim_until = NULL, finished_at = now(),
+            message = x.message, result = CASE WHEN i.kind = 'VECTOR_SYNC' AND x.state = 'FAILED'
+                THEN COALESCE(i.result, '{}'::jsonb) || x.result ELSE x.result END
+        FROM <include refid="batchRows"/> AS x("jobId" uuid, sequence integer, state text, message text, result jsonb)
+        WHERE i.job_id = x."jobId" AND i.sequence = x.sequence AND i.state = 'RUNNING'
+    </update>
+    <insert id="auditFinished">
+        WITH events AS (
+            SELECT j.username, i.kind, i.job_id, i.sequence, i.paper_id, i.file_revision, x.state,
+                   CASE WHEN x.state = 'FAILED' THEN 'FAILED' ELSE 'SUCCEEDED' END AS outcome,
+                   jsonb_strip_nulls(jsonb_build_object('itemSequence', i.sequence, 'itemState', x.state,
+                       'revision', i.file_revision, 'code', x.result->>'code')) AS summary
+            FROM <include refid="batchRows"/> AS x("jobId" uuid, sequence integer, state text, result jsonb)
+            JOIN v2_job_item i ON i.job_id = x."jobId" AND i.sequence = x.sequence
+            JOIN v2_job j ON j.job_id = i.job_id
+        )
+        INSERT INTO v2_audit_event (actor, action, object_type, object_id, outcome, summary)
+        SELECT username, 'JOB_EXECUTE', 'JOB', job_id::text, outcome,
+               summary || jsonb_strip_nulls(jsonb_build_object('jobKind', kind,
+                   'paperId', CASE WHEN kind = 'VECTORIZE' THEN paper_id END))
+        FROM events
+        UNION ALL
+        SELECT username, 'PAPER_VECTORIZE', 'PAPER', paper_id, outcome,
+               summary || jsonb_build_object('jobId', job_id)
+        FROM events WHERE kind = 'VECTORIZE' AND state != 'SKIPPED'
+    </insert>
+    <select id="activeSync" resultType="java.util.UUID">
+        SELECT job_id FROM v2_job_item WHERE kind = 'VECTOR_SYNC' AND paper_id = #{key}
+            AND state IN ('QUEUED', 'RUNNING') AND kind != 'ORIGINAL_IMPORT'
+    </select>
+    <select id="cancelPaper" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
+        UPDATE v2_job_item SET state = 'FAILED', claim_until = NULL, finished_at = now(), message = '向量已手动移除',
+            result = COALESCE(result, '{}'::jsonb) || '{"code":"VECTOR_REMOVED"}'
+        WHERE paper_id = #{paperId} AND kind = 'VECTORIZE' AND state IN ('QUEUED', 'RUNNING')
+        RETURNING <include refid="itemFields"/>
+    </select>
+    <select id="publish" resultType="string" affectData="true" flushCache="true">
+        INSERT INTO v2_paper_vector AS v (paper_id, state, source, vector_version, chunk_prefix, chunk_count,
+            snapshot_hash, content_hash, collection_name, model_name, vectorized_at)
+        SELECT x."paperId", 'INDEXED', 'PLATFORM', x."vectorVersion" + 1, x.prefix, x."chunkCount",
+            x."snapshotHash", x."contentHash", #{collection}, #{model}, now()
+        FROM <include refid="batchRows"/> AS x("paperId" text, "vectorVersion" bigint,
+            prefix text, "chunkCount" integer, "snapshotHash" text, "contentHash" text, version bigint),
+            v2_paper_read p LEFT JOIN v2_paper_vector current ON current.paper_id = p.paper_id
+        WHERE p.paper_id = x."paperId" AND (<include refid="eligible"/>) AND x."snapshotHash" = <include refid="snapshot"/>
+            AND p.version = x.version AND COALESCE(current.vector_version, 0) = x."vectorVersion"
+        ON CONFLICT (paper_id) DO UPDATE SET state = 'INDEXED', source = 'PLATFORM',
+            vector_version = excluded.vector_version, chunk_prefix = excluded.chunk_prefix, chunk_count = excluded.chunk_count,
+            snapshot_hash = excluded.snapshot_hash, content_hash = excluded.content_hash, collection_name = excluded.collection_name,
+            model_name = excluded.model_name, vectorized_at = now(), updated_at = now(), last_error = NULL,
+            cleanup_pending = v.cleanup_pending OR COALESCE(v.source = 'PLATFORM', false),
+            cleanup_targets = CASE WHEN v.source = 'PLATFORM' THEN
+                v.cleanup_targets || jsonb_build_object(v.collection_name || ':' || v.chunk_prefix, gen_random_uuid()::text)
+                ELSE v.cleanup_targets END
+        WHERE v.vector_version = excluded.vector_version - 1
+        RETURNING paper_id
+    </select>
+    <insert id="failures">
+        INSERT INTO v2_paper_vector AS v (paper_id, state, vector_version, snapshot_hash, collection_name, model_name, last_error)
+        SELECT x."paperId", 'FAILED', x."vectorVersion" + 1, x."snapshotHash", #{collection}, #{model}, x.message
+        FROM <include refid="batchRows"/> AS x("paperId" text, "vectorVersion" bigint, "snapshotHash" text, message text)
+        ON CONFLICT (paper_id) DO UPDATE SET
+            state = CASE WHEN v.state = 'INDEXED' THEN v.state ELSE 'FAILED' END,
+            snapshot_hash = CASE WHEN v.state = 'INDEXED' THEN v.snapshot_hash ELSE excluded.snapshot_hash END,
+            collection_name = CASE WHEN v.state = 'INDEXED' THEN v.collection_name ELSE excluded.collection_name END,
+            model_name = CASE WHEN v.state = 'INDEXED' THEN v.model_name ELSE excluded.model_name END,
+            last_error = excluded.last_error, updated_at = now()
+        WHERE v.vector_version = excluded.vector_version - 1
+    </insert>
+    <insert id="claimLegacy">
+        INSERT INTO v2_paper_vector (paper_id, state, source, chunk_prefix, chunk_count, snapshot_hash, collection_name, vectorized_at)
+        SELECT x."paperId", 'INDEXED', 'LEGACY', x.prefix, x."chunkCount", x."snapshotHash", #{collection}, now()
+        FROM <include refid="batchRows"/> AS x("paperId" text, prefix text, "chunkCount" integer, "snapshotHash" text, version bigint),
+            v2_paper_read p
+        WHERE p.paper_id = x."paperId" AND (<include refid="eligible"/>) AND p.version = x.version AND x."snapshotHash" = <include refid="snapshot"/>
+        AND NOT EXISTS (
+            SELECT 1 FROM v2_paper other WHERE other.paper_id != p.paper_id AND
+                (other.paper_id = left(x.prefix, -4) OR (other.legacy AND other.matched_work_id = left(x.prefix, -4)))
+        )
+        ON CONFLICT (paper_id) DO NOTHING
+    </insert>
+    <insert id="remove">
+        INSERT INTO v2_paper_vector AS v (paper_id, state, snapshot_hash, collection_name)
+        VALUES (#{paperId}, 'REMOVED', #{snapshotHash}, #{collection})
+        ON CONFLICT (paper_id) DO UPDATE SET state = 'REMOVED', source = NULL, chunk_prefix = NULL, chunk_count = 0,
+            snapshot_hash = excluded.snapshot_hash, content_hash = NULL, vector_version = v.vector_version + 1,
+            last_error = NULL, vectorized_at = NULL, updated_at = now(),
+            cleanup_pending = v.cleanup_pending OR COALESCE(v.source = 'PLATFORM', false),
+            cleanup_targets = CASE WHEN v.source = 'PLATFORM' THEN
+                v.cleanup_targets || jsonb_build_object(v.collection_name || ':' || v.chunk_prefix, gen_random_uuid()::text)
+                ELSE v.cleanup_targets END
+    </insert>
+    <insert id="addCleanup">
+        INSERT INTO v2_paper_vector AS v (paper_id, state, snapshot_hash, collection_name, cleanup_pending, cleanup_targets)
+        VALUES (#{paperId}, 'FAILED', #{snapshotHash}, #{collection}, true,
+            jsonb_build_object(#{collection} || ':' || #{prefix}, gen_random_uuid()::text))
+        ON CONFLICT (paper_id) DO UPDATE SET cleanup_pending = true, cleanup_targets = v.cleanup_targets || excluded.cleanup_targets
+        WHERE v.collection_name IS DISTINCT FROM #{collection} OR v.chunk_prefix IS DISTINCT FROM #{prefix}
+    </insert>
+    <select id="cleanupBatch" resultType="com.paperflow.vector.model.VectorRows$CleanupRow">
+        SELECT paper_id, cleanup_targets::text AS targets FROM v2_paper_vector WHERE cleanup_pending
+        <if test="ids != null">AND paper_id = ANY(<include refid="idArray"/>)</if>
+        ORDER BY updated_at, paper_id LIMIT 100
+    </select>
+    <sql id="remainingCleanup">
+        cleanup_targets - ARRAY(
+            SELECT key FROM jsonb_each(CAST(#{targets} AS jsonb))
+            WHERE cleanup_targets -> key = value
+        )
+    </sql>
+    <update id="acknowledgeCleanup">
+        UPDATE v2_paper_vector SET cleanup_targets = <include refid="remainingCleanup"/>,
+            cleanup_pending = (<include refid="remainingCleanup"/>) != '{}'::jsonb
+        WHERE paper_id = #{paperId}
+    </update>
+</mapper>

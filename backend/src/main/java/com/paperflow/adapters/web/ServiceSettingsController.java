@@ -7,6 +7,9 @@ import com.paperflow.settings.ServiceSettings;
 import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.settings.ServiceSettingsService.*;
 import com.paperflow.settings.ThinkingStyle;
+import com.paperflow.vector.VectorCompatibility;
+import com.paperflow.vector.VectorIndex;
+import com.paperflow.vector.model.VectorException;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
@@ -20,7 +23,9 @@ public class ServiceSettingsController {
     public record ChatView(String baseUrl, String model, boolean apiKeyConfigured, String apiKeyMask,
                            boolean enableThinking, String thinkingStyle, String effectiveThinkingStyle) {}
     public record EmbeddingView(String baseUrl, String model, boolean apiKeyConfigured, String apiKeyMask) {}
-    public record SettingsView(MineruView mineru, CausalView causal, ChatView chat, EmbeddingView embedding,
+    public record VectorView(boolean enabled, String baseUrl, String model, int dimension,
+                             boolean apiKeyConfigured, String apiKeyMask) {}
+    public record SettingsView(MineruView mineru, CausalView causal, ChatView chat, EmbeddingView embedding, VectorView vector,
                                Instant updatedAt, String updatedBy) {
         static SettingsView from(ServiceSettings s) {
             String chatEffective = s.chat().thinkingStyle().effectiveStyle(s.chat().baseUrl(), s.chat().model()).name();
@@ -32,6 +37,8 @@ public class ServiceSettingsController {
                             s.chat().thinkingStyle().name(), chatEffective),
                     new EmbeddingView(s.embedding().baseUrl(), s.embedding().model(), !s.embedding().apiKey().isBlank(),
                             SecretBox.mask(s.embedding().apiKey())),
+                    new VectorView(s.vector().enabled(), s.vector().baseUrl(), s.vector().model(), s.vector().dimension(),
+                            !s.vector().apiKey().isBlank(), SecretBox.mask(s.vector().apiKey())),
                     s.updatedAt(), s.updatedBy());
         }
     }
@@ -44,9 +51,15 @@ public class ServiceSettingsController {
     private final ServiceSettingsService settings;
     private final ServiceConnectivityProber prober;
 
-    public ServiceSettingsController(ServiceSettingsService settings, ServiceConnectivityProber prober) {
+    private final VectorIndex index;
+    private final VectorCompatibility compatibility;
+
+    public ServiceSettingsController(ServiceSettingsService settings, ServiceConnectivityProber prober,
+                                     VectorIndex index, VectorCompatibility compatibility) {
         this.settings = settings;
         this.prober = prober;
+        this.index = index;
+        this.compatibility = compatibility;
     }
 
     @GetMapping
@@ -56,7 +69,9 @@ public class ServiceSettingsController {
 
     @PutMapping
     public SettingsView update(@RequestBody UpdateCommand request, Principal actor) {
-        return SettingsView.from(settings.update(actor.getName(), request));
+        var saved = settings.update(actor.getName(), request);
+        if (request.vector() != null) compatibility.invalidate();
+        return SettingsView.from(saved);
     }
 
     @PostMapping("/test/mineru")
@@ -91,5 +106,25 @@ public class ServiceSettingsController {
         String model = req != null && req.model() != null ? req.model() : cur.model();
         String apiKey = settings.resolveEmbeddingApiKey(req == null ? null : req.apiKey(), req != null && req.clearApiKey());
         return prober.testEmbeddingModel(baseUrl, model, apiKey);
+    }
+    @PostMapping("/test/vector-embedding")
+    public ProbeResult testVectorEmbedding(@RequestBody(required = false) VectorUpdate request) {
+        var config = settings.vectorForProbe(request);
+        return vectorResult(() -> compatibility.verify(config), "嵌入向量维度与集合兼容性检查通过");
+    }
+
+    @PostMapping("/test/milvus")
+    public ProbeResult testMilvus() {
+        return vectorResult(index::checkSchema, "Milvus 集合与索引检查通过");
+    }
+
+    private ProbeResult vectorResult(Runnable check, String success) {
+        long start = System.nanoTime();
+        try {
+            check.run();
+            return new ProbeResult(true, (System.nanoTime() - start) / 1_000_000, success, "");
+        } catch (VectorException error) {
+            return new ProbeResult(false, (System.nanoTime() - start) / 1_000_000, error.getMessage(), error.code());
+        }
     }
 }

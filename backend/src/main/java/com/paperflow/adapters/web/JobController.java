@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.paperflow.account.model.AccountAccess;
 import com.paperflow.job.*;
 import com.paperflow.original.OriginalImports;
+import com.paperflow.vector.VectorSubmission;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -25,16 +26,18 @@ public class JobController {
     private final JobJson json;
     private final WorkspaceAccess access;
     private final AuditAttempt audit;
+    private final VectorSubmission vectors;
 
-    public JobController(JobService jobs, OriginalImports originals, JobJson json, WorkspaceAccess access, AuditAttempt audit) {
+    public JobController(JobService jobs, OriginalImports originals, JobJson json, WorkspaceAccess access, AuditAttempt audit, VectorSubmission vectors) {
         this.jobs = jobs;
         this.originals = originals;
         this.json = json;
         this.access = access;
         this.audit = audit;
+        this.vectors = vectors;
     }
 
-    record StartJob(JobKind kind, java.util.List<String> paperIds, String sourceId, Integer yearFrom, Integer yearTo) {}
+    record StartJob(JobKind kind, java.util.List<String> paperIds, String sourceId, Integer yearFrom, Integer yearTo, boolean force) {}
     record JobView(UUID jobId, JobKind kind, String state, String username, UUID retryOf, int total, int ready,
                    int queued, int running, int succeeded, int skipped, int failed, OffsetDateTime createdAt,
                    OffsetDateTime finishedAt, OffsetDateTime confirmedAt, JsonNode scope, boolean canRetry) {}
@@ -70,8 +73,9 @@ public class JobController {
     JobView start(@RequestBody StartJob request, @RequestAttribute(CURRENT_ACCOUNT) AccountAccess actor) {
         return view(audit.run(actor.username(), "JOB_SUBMIT", "JOB_COLLECTION", "jobs", () -> {
             access.requireJob(actor, request.kind(), "JOB_SUBMIT", String.valueOf(request.kind()));
+            vectors.requireEnabled(request.kind());
             return jobs.start(new JobRequest(request.kind(), request.paperIds(), request.sourceId(),
-                    request.yearFrom(), request.yearTo()), actor.username());
+                    request.yearFrom(), request.yearTo(), request.force()), actor.username());
         }));
     }
 
@@ -100,7 +104,9 @@ public class JobController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     JobView retry(@PathVariable UUID jobId, @RequestAttribute(CURRENT_ACCOUNT) AccountAccess actor) {
         return view(audit.run(actor.username(), "JOB_RETRY", "JOB", jobId.toString(), () -> {
-            access.requireJob(actor, jobs.get(jobId).kind(), "JOB_RETRY", jobId.toString());
+            var kind = jobs.get(jobId).kind();
+            access.requireJob(actor, kind, "JOB_RETRY", jobId.toString());
+            vectors.requireEnabled(kind);
             return jobs.retry(jobId, actor.username());
         }));
     }
@@ -113,6 +119,10 @@ public class JobController {
 
     private ItemView view(JobItem item) {
         JsonNode result = json.tree(item.result());
+        if (item.kind() == JobKind.VECTORIZE && result instanceof ObjectNode fields) {
+            fields.remove(java.util.List.of("pendingPrefix", "collectionName"));
+            if (fields.isEmpty()) result = null;
+        }
         PreflightView preflight = null;
         if (item.kind() == JobKind.ORIGINAL_IMPORT) {
             preflight = preflight(item, result);
@@ -120,7 +130,8 @@ public class JobController {
                 result = null;
             }
         }
-        return new ItemView(item.sequence(), item.target(), item.paperId(), item.state(), item.message(), result,
+        String paperId = item.kind() == JobKind.VECTOR_SYNC ? null : item.paperId();
+        return new ItemView(item.sequence(), item.target(), paperId, item.state(), item.message(), result,
                 item.inputError(), preflight);
     }
 

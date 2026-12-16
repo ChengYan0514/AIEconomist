@@ -11,17 +11,18 @@
 | 因果事实与发布控制表 | 默认同 `widi_chengyan` schema | 遵循 [ADR 0002](adr/0002-causal-fact-write-boundary.md) 原地共享读写，可通过 `CAUSAL_DB_*`（或 `PAPERFLOW_CAUSAL_JDBC_URL`）覆盖为独立数据源。表结构由独立脚本按 schema owner 维护，应用运行时不执行 DDL。 |
 | OpenAlex 快照 | 同一数据库的 `dataset_20241125` schema | SQL 显式带 schema 名执行只读 `SELECT`。`PAPERFLOW_OPENALEX_SCHEMA` 优先于 `OPENALEX_DB_SCHEMA`，配置校验 schema 名为小写 PostgreSQL 标识符。 |
 
-v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` 增加审计事件表；`V3` 扩展用户资料、角色与凭据版本；`V4` 引入内置与自定义角色表及外键；`V5` 增加论文处理记录索引；`V6` 扩展因果权限并新增因果抽取控制表与预聚合读模型；`V7` 按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md) 将历史论文全量收口至 `v2_paper`、改指 `block`/`text_file` 外键、原地复用 `work*` 4 表并移除 `v2_openalex_work`、`v2_openalex_work_topic` 与 `source` 表；`V8` 按 [ADR 0005](adr/0005-client-host-and-external-capability-engines.md) 扩展 `RESEARCHER` 内置角色与 `CLIENT_ACCESS` 权限，并建立客户端引文标注任务与事件表；`V9`–`V12` 补充因果审核状态、运行时配置与期刊/因果索引；`V13` 允许历史论文的 `v2_paper.updated_at` 为空并将 `V7` 回填的无原始时间戳未改写记录还原为 `NULL`。[V1 迁移](../backend/src/main/resources/db/migration/V1__paperflow_v2.sql) · [V6 迁移](../backend/src/main/resources/db/migration/V6__causal_workspace.sql) · [V7 迁移](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [V8 迁移](../backend/src/main/resources/db/migration/V8__client_workspace.sql) · [V13 迁移](../backend/src/main/resources/db/migration/V13__restore_legacy_paper_timestamps.sql) · [因果库 DDL](../backend/src/main/resources/db/causal/V1__causal_facts_and_receipts.sql)
+v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` 增加审计事件表；`V3` 扩展用户资料、角色与凭据版本；`V4` 引入内置与自定义角色表及外键；`V5` 增加论文处理记录索引；`V6` 扩展因果权限并新增因果抽取控制表与预聚合读模型；`V7` 按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md) 将历史论文全量收口至 `v2_paper`、改指 `block`/`text_file` 外键、原地复用 `work*` 4 表并移除 `v2_openalex_work`、`v2_openalex_work_topic` 与 `source` 表；`V8` 按 [ADR 0005](adr/0005-client-host-and-external-capability-engines.md) 扩展 `RESEARCHER` 内置角色与 `CLIENT_ACCESS` 权限，并建立客户端引文标注任务与事件表；`V9`–`V12` 补充因果审核状态、运行时配置与期刊/因果索引；`V13` 允许历史论文的 `v2_paper.updated_at` 为空并将 `V7` 回填的无原始时间戳未改写记录还原为 `NULL`；`V14` 新增论文向量表并扩展处理任务类型。[V1 迁移](../backend/src/main/resources/db/migration/V1__paperflow_v2.sql) · [V6 迁移](../backend/src/main/resources/db/migration/V6__causal_workspace.sql) · [V7 迁移](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [V8 迁移](../backend/src/main/resources/db/migration/V8__client_workspace.sql) · [V13 迁移](../backend/src/main/resources/db/migration/V13__restore_legacy_paper_timestamps.sql) · [因果库 DDL](../backend/src/main/resources/db/causal/V1__causal_facts_and_receipts.sql)
 
 ## 当前数据库对象总览
 
-当前 `widi_chengyan` schema 共包含 **32 张表（含 2 张已停用待删的历史参考表）、1 个视图（`v2_paper_read`）、4 个序列**（`v2_audit_event_event_id_seq`、`v2_client_citation_event_event_id_seq`、`claim_table_claim_id_seq`、`paper_claim_table_record_id_seq`），无自定义函数与触发器。按职责与读写边界分为五类：
+当前 `widi_chengyan` schema 共包含 **33 张表（含 2 张已停用待删的历史参考表）、1 个视图（`v2_paper_read`）、4 个序列**（`v2_audit_event_event_id_seq`、`v2_client_citation_event_event_id_seq`、`claim_table_claim_id_seq`、`paper_claim_table_record_id_seq`），无自定义函数与触发器。按职责与读写边界分为五类：
 
 | 归属与边界 | 业务域 | 对象清单 | 职责说明 |
 | --- | --- | --- | --- |
-| **v2 自有（读写，15 表 + 1 视图）** | 账号、角色与审计（3 表） | `v2_admin`、`v2_role`、`v2_audit_event` | 平台用户、内置/自定义角色权限与不可变审计事件 |
+| **v2 自有（读写，16 表 + 1 视图）** | 账号、角色与审计（3 表） | `v2_admin`、`v2_role`、`v2_audit_event` | 平台用户、内置/自定义角色权限与不可变审计事件 |
 | | 论文与新版全文（3 表 + 1 视图） | `v2_paper`、`v2_parse_artifact`、`v2_content_block`、`v2_paper_read`（视图） | 全部论文（含已全量迁入的历史论文）主数据、新版解析产物与内容块，以及单表读视图 |
-| | 常规处理任务（2 表） | `v2_job`、`v2_job_item` | 原件导入、文件解析、全文发布、OpenAlex 元数据导入与匹配任务 |
+| | 常规处理任务（2 表） | `v2_job`、`v2_job_item` | 原件导入、文件解析、全文发布、OpenAlex 元数据导入与匹配、全文向量化与存量对账 |
+| | 论文向量（1 表） | `v2_paper_vector` | 当前可检索批次、论文快照及平台切片清理记录 |
 | | 因果工作区（4 表） | `v2_causal_batch`、`v2_causal_run`、`v2_causal_edge_index`、`v2_causal_snapshot` | 因果抽取批次与单篇运行记录、因果图谱与领域分析预聚合读模型 |
 | | 客户端工作区（2 表） | `v2_client_citation_task`、`v2_client_citation_event` | 按平台用户隔离的引文标注任务历史、人工审阅结果与阶段事件流 |
 | | 迁移历史（1 表） | `v2_flyway_schema_history` | v2 Flyway 版本管理表 |
@@ -138,12 +139,22 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 
 ### 常规处理任务
 
+#### `v2_paper_vector`
+
+每篇论文至多一行。`paper_id` 关联 `v2_paper`，`state` 保存 `INDEXED`、`FAILED` 或 `REMOVED`。已索引记录保存来源（`PLATFORM` 或 `LEGACY`）、集合、模型、当前 `chunk_prefix`、切片数及向量化时间。`vector_version` 用于乐观切换，`snapshot_hash` 覆盖原件修订、发布解析产物、出版来源、年份与 DOI，平台切片的 `content_hash` 覆盖有序内容和块序号。列表、详情、概览和检索均实时检查论文状态与快照。
+
+`cleanup_pending` 和 `cleanup_targets` 持久保存平台待清理的集合与切片前缀。重算和移除事务提交后，后台删除这些前缀，成功才从清理记录移除。向量任务领取时在任务项登记待写入前缀，供租约过期或移除时回收。移除或替换历史批次时保留历史切片。
+
+`VECTORIZE` 使用现有活跃任务项唯一索引对同篇论文去重。`VECTOR_SYNC` 使用 `__SYNC__:<集合>` 作为内部任务项键，实现同集合单活。向量嵌入服务的运行配置保存在 `v2_runtime_setting` 的 `vector` 区块。
+
+[V14 迁移](../backend/src/main/resources/db/migration/V14__paper_vectors.sql) · [向量数据 SQL](../backend/src/main/resources/mapper/VectorMapper.xml)
+
 #### `v2_job`
 
 | 列 | 类型与约束 | 用途 |
 | --- | --- | --- |
 | `job_id` | `uuid`，主键 | 任务 ID。 |
-| `kind` | `varchar(20)`，必填 | 任务类型：`ORIGINAL_IMPORT`、`PARSE`、`PUBLISH`、`METADATA`、`MATCH`。 |
+| `kind` | `varchar(20)`，必填 | 任务类型为 `ORIGINAL_IMPORT`、`PARSE`、`PUBLISH`、`METADATA`、`MATCH`、`VECTORIZE` 和 `VECTOR_SYNC`。 |
 | `scope` | `jsonb`，必填，默认 `'{}'` | 任务级输入范围（如 ZIP 文件名、来源与年份范围）。 |
 | `username` | `varchar(50)`，必填，外键指向 `v2_admin.username` | 提交任务的平台用户。 |
 | `retry_of` | `uuid`，外键指向同表 `job_id` | 重试来源任务 ID。 |

@@ -31,7 +31,10 @@ public final class JobService {
             UUID id = UUID.randomUUID();
             List<JobItem> inputs = prepare(id, request);
             if (inputs.isEmpty()) throw new JobConflict("当前范围没有可处理的论文");
-            var scope = request.paperIds().isEmpty() ? request : Map.of("selectedCount", request.paperIds().size());
+            Object scope = request.paperIds().isEmpty() ? request : Map.of("selectedCount", request.paperIds().size());
+            if (request.kind() == JobKind.VECTORIZE && !request.paperIds().isEmpty()) {
+                scope = Map.of("selectedCount", request.paperIds().size(), "force", request.force());
+            }
             jobs.create(id, request.kind(), username, json.write(scope), null);
             addItems(inputs);
             return submitted(username, "JOB_SUBMIT", id, inputs);
@@ -122,15 +125,16 @@ public final class JobService {
         for (String paperId : ids) {
             Paper paper = rows.get(paperId);
             if (paper == null) throw new com.paperflow.paper.model.PaperNotFound();
-            result.add(paperItem(id, request.kind(), result.size() + 1, paper));
+            result.add(paperItem(id, request.kind(), result.size() + 1, paper, request.force()));
         }
         return result;
     }
 
-    private JobItem paperItem(UUID id, JobKind kind, int sequence, Paper paper) {
-        String skip = skipped(kind, paper);
+    private JobItem paperItem(UUID id, JobKind kind, int sequence, Paper paper, boolean force) {
+        String skip = kind == JobKind.VECTORIZE ? null : skipped(kind, paper);
         String input = kind == JobKind.PUBLISH && paper.latestParseId() != null
                 ? json.write(Map.of("parseId", paper.latestParseId())) : "{}";
+        if (kind == JobKind.VECTORIZE) input = json.write(Map.of("force", force));
         return new JobItem(id, kind, sequence, paper.title() == null ? paper.paperId() : paper.title(), paper.paperId(),
                 paper.revision(), paper.version(), input, skip == null ? "QUEUED" : "SKIPPED", skip, null);
     }

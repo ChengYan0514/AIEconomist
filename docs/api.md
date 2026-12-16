@@ -113,6 +113,25 @@ paper_id=$(write_api -F "sourceId=$source_id" -F 'year=2024' -F 'title=Example p
 
 发起 `PARSE` 生成解析产物，任务完成后发起 `PUBLISH` 导入解析内容。两步都使用 `POST /api/jobs`，正文分别可用 `{"kind":"PARSE","paperIds":["论文 ID"]}` 和 `{"kind":"PUBLISH","paperIds":["论文 ID"]}`。每步查询任务详情及逐项结果。全文发布成功后读取内容块。同一原件重新解析期间，已发布全文可继续查阅。替换原件后，需要为当前原件完成这两个步骤才能发布对应的全文。
 
+## 论文全文向量化
+
+| 方法和路径 | 权限 | 请求与成功响应 |
+| --- | --- | --- |
+| `POST /api/jobs` | `FULL_TEXT_IMPORT`、`JOB_READ` | `kind=VECTORIZE`，选择论文 ID 或来源与年份范围，最多 10,000 篇。可选 `force=true` 强制重算。返回 `202` 和任务摘要。 |
+| `GET /api/papers` | `PAPER_READ` | 可用 `vectorStatus` 筛选。返回状态，有效索引另外返回 `vectorChunkCount` 和 `vectorizedAt`。 |
+| `GET /api/papers/{paperId}/vector` | `PAPER_READ` | 返回状态、来源、切片数、集合、模型、维度、向量化时间、最近错误及清理状态。 |
+| `DELETE /api/papers/{paperId}/vector` | `FULL_TEXT_IMPORT`、`JOB_READ` | 返回 `202` 和移除后的状态。检索资格立即取消，旧的平台切片后台清理，历史切片保留。 |
+| `GET /api/vector/overview` | `PAPER_READ` | 返回各展示态计数、集合名及集合切片数。Milvus 不可用时集合切片数为 `null`。 |
+| `POST /api/vector/sync` | `FULL_TEXT_IMPORT`、`JOB_READ` | 返回 `202` 和 `{jobId}`。同一集合有活跃对账时返回已有任务 ID。 |
+| `POST /api/vector/search` | `PAPER_READ`、`CONTENT_READ` | 传入 `query`（最多 2,000 字符）、可选 `topK`（默认 10，范围 1–50）、`sourceId`、`yearFrom`、`yearTo`。返回 `hits` 和 `candidateLimitReached`。 |
+| `GET /api/service-settings`、`PUT /api/service-settings` | `SYSTEM_MANAGE` | `vector` 区块含开关、嵌入地址、模型、只读 2048 维。写入 `apiKey` 可更新密钥，`clearApiKey=true` 可清除。 |
+| `POST /api/service-settings/test/vector-embedding`、`POST /api/service-settings/test/milvus` | `SYSTEM_MANAGE` | 返回探针结果。嵌入探针可按表单输入覆盖已保存配置，校验与集合存量向量的余弦相似度。 |
+| `GET /api/system-status` | `SYSTEM_MANAGE` | 返回 `MILVUS`、`VECTOR_EMBEDDING` 探针与向量配置摘要。 |
+
+展示态包括 `VECTORIZING`、`STALE`、`PREREQUISITE_MISSING`、`INDEXED`、`FAILED`、`UNINDEXED`。论文满足未归档和已发布全文时可执行向量化。强制重算失败时仍可检索上一批有效切片，错误可在详情和任务中查看。功能关闭时，新任务提交、重试及正文试搜返回 `503 VECTOR_DISABLED`。
+
+向量化任务项通过 `result.chunkCount` 返回切片数。存量对账结果含 `scanned`、`claimed`、`missing`、`conflicting`、`incomplete` 和 `elapsedMs`。两类任务通过通用任务接口查询和重试。试搜只返回通过集合、论文快照和当前切片前缀校验的命中，包含论文、章节、文本、起止块序号和融合分数。
+
 ## ZIP 批量导入
 
 | 方法和路径 | 请求 | 成功响应 |
@@ -148,6 +167,8 @@ S123,2024,Example paper,Alice;Bob,files/paper.pdf
 | `PUBLISH` | `paperIds` 或 `sourceId`，按提交时选定的解析产物导入全文 |
 | `MATCH` | `paperIds` 或 `sourceId`，匹配 OpenAlex 作品 |
 | `METADATA` | `sourceId`，从配置的 OpenAlex 快照导入该来源的作品元数据 |
+| `VECTORIZE` | 发布全文的单篇或批量向量化，可选强制重算 |
+| `VECTOR_SYNC` | 由 `POST /api/vector/sync` 创建，可查询和重试 |
 | `ORIGINAL_IMPORT` | 由 `POST /api/imports` 创建，可在任务列表按此类型筛选 |
 
 `paperIds` 和 `sourceId` 二选一。`paperIds` 至少包含一个论文 ID，每个 ID 最长 255 个字符，服务端对重复 ID 去重。通过 `sourceId` 提交时，可加 `yearFrom`、`yearTo`，规则与论文筛选相同。每个论文处理任务最多接收 10,000 篇论文，提交时固定目标集合。归档论文、已有匹配或不符合当前处理阶段的输入可被跳过，具体见逐项 `message`。
@@ -205,9 +226,9 @@ S123,2024,Example paper,Alice;Bob,files/paper.pdf
 
 ## 系统状态
 
-仅系统管理员可请求 `GET /api/system-status`。每次请求先通过数据库重新校验会话与权限，再检查 PostgreSQL 应用查询、MinerU 健康接口、本地文件存储的读写、配置的 OpenAlex 快照必需表、因果知识库以及（启用时的）因果抽取引擎。每项检查最多等待 2 秒。进入检查后，单项故障仍返回 `200` 和其他检查结果。数据库不可用导致会话无法校验时，服务器返回 `500`，JSON 包含 `timestamp`、`status`、`error` 和 `path`。页面保留上次结果及检查时间，并提示刷新失败。响应禁止缓存。
+仅系统管理员可请求 `GET /api/system-status`。每次请求先通过数据库重新校验会话与权限，再检查 PostgreSQL 应用查询、MinerU 健康接口、本地文件存储的读写、配置的 OpenAlex 快照必需表、因果知识库，以及启用时的因果抽取引擎、Milvus 和全文向量嵌入服务。每项检查最多等待 2 秒。进入检查后，单项故障仍返回 `200` 和其他检查结果。数据库不可用导致会话无法校验时，服务器返回 `500`，JSON 包含 `timestamp`、`status`、`error` 和 `path`。页面保留上次结果及检查时间，并提示刷新失败。响应禁止缓存。
 
-`checks` 中的每项包含 `dependency`、`state`、`checkedAt` 和固定的简短 `message`。状态可为 `HEALTHY`、`UNAVAILABLE` 或 `NOT_CHECKED`。已检查的结果包含 ISO 8601 时间。有效配置 `configuration` 包含应用构建版本 `version`、有效的单个原件和 ZIP 上传上限 `maxOriginalBytes`、`maxZipBytes`（以字节计），以及任务论文目标上限 `maxJobTargets`。上传上限取表单请求、文件和业务限制的最小值。表单字段和边界也计入请求大小。
+`checks` 中的每项包含 `dependency`、`state`、`checkedAt` 和固定的简短 `message`。状态可为 `HEALTHY`、`UNAVAILABLE` 或 `NOT_CHECKED`。已检查的结果包含 ISO 8601 时间。有效配置 `configuration` 包含应用构建版本 `version`、有效的单个原件和 ZIP 上传上限 `maxOriginalBytes`、`maxZipBytes`（以字节计），以及任务论文目标上限 `maxJobTargets` 和向量配置摘要（`vectorEnabled`、`vectorCollectionName`、`vectorModel`、`vectorDimension`）。上传上限取表单请求、文件和业务限制的最小值。表单字段和边界也计入请求大小。
 
 ## 审计日志
 

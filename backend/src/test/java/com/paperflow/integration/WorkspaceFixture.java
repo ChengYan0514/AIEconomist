@@ -71,6 +71,7 @@ final class WorkspaceFixture implements AutoCloseable {
         properties.add("paperflow.admin-username", () -> "integration");
         properties.add("paperflow.admin-password", () -> "workspace-test-password");
         properties.add("paperflow.job-delay", () -> 30);
+        properties.add("PAPERFLOW_VECTOR_ENABLED", () -> false);
         return fixture;
     }
 

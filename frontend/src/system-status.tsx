@@ -2,6 +2,8 @@ import { RefreshCw, Server, Settings2 } from "lucide-react"
 import { useQuery } from "./api"
 import { Notice, StatusBadge, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
+import { VectorOverview } from "./papers/vector"
+import { usePermissions } from "./permissions"
 import { SectionHeader } from "./components/workspace"
 
 const dependencies = [
@@ -11,6 +13,8 @@ const dependencies = [
   ["OPENALEX_SNAPSHOT", "OpenAlex 快照"],
   ["CAUSAL_DATABASE", "因果知识库"],
   ["CAUSAL_ENGINE", "因果抽取引擎"],
+  ["MILVUS", "Milvus"],
+  ["VECTOR_EMBEDDING", "全文向量嵌入服务"],
 ] as const
 
 const states = {
@@ -34,6 +38,10 @@ type SystemReport = {
     causalEnabled: boolean
     causalDefaultMode: string
     causalMaxBatchTargets: number
+    vectorEnabled: boolean
+    vectorCollectionName: string
+    vectorModel: string
+    vectorDimension: number
   }
 }
 
@@ -42,6 +50,7 @@ const checkTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeSt
 export function SystemStatus() {
   const { data, error, loading, reload } = useQuery<SystemReport>("/system-status", 8000)
   const [density] = useTableDensity()
+  const { can } = usePermissions()
   const results = new Map(data?.checks.map((check) => [check.dependency, check]))
   const lastCheckedAt = data?.checks.reduce<string | null>((latest, { checkedAt }) =>
     checkedAt && (!latest || Date.parse(checkedAt) > Date.parse(latest)) ? checkedAt : latest, null)
@@ -95,8 +104,12 @@ export function SystemStatus() {
         <div className="config-cell"><dt>因果抽取开关</dt><dd>{configuration ? (configuration.causalEnabled ? "已启用" : "已关闭") : "—"}</dd></div>
         <div className="config-cell"><dt>因果默认模式</dt><dd>{configuration ? (configuration.causalDefaultMode === "STANDARDIZED" ? "STW 标准变量" : "原始变量") : "—"}</dd></div>
         <div className="config-cell"><dt>因果单批上限</dt><dd className="tabular-nums">{configuration ? configuration.causalMaxBatchTargets.toLocaleString("zh-CN") + " 篇" : "—"}</dd></div>
+        <div className="config-cell"><dt>全文向量化开关</dt><dd>{configuration ? (configuration.vectorEnabled ? "已启用" : "已关闭") : "—"}</dd></div>
+        <div className="config-cell"><dt>Milvus 集合</dt><dd className="mono">{configuration?.vectorCollectionName ?? "—"}</dd></div>
+        <div className="config-cell"><dt>向量嵌入模型</dt><dd>{configuration ? `${configuration.vectorModel} · ${configuration.vectorDimension} 维` : "—"}</dd></div>
       </dl>
     </section>
+    {can("PAPER_READ") && <div className="mt-7"><VectorOverview /></div>}
   </>
 }
 

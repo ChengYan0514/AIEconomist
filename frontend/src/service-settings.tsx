@@ -1,5 +1,5 @@
 import {
-  Activity, Bot, CheckCircle2, Cpu, Eraser, PlugZap, RefreshCw, Save, Server, Sliders, Sparkles, XCircle,
+  Activity, Bot, CheckCircle2, Cpu, DatabaseIcon, Eraser, PlugZap, RefreshCw, Save, Server, Sliders, Sparkles, XCircle,
 } from "lucide-react"
 import { useEffect, useState, type FormEvent } from "react"
 import { api, dateLabel, errorMessage, useQuery } from "./api"
@@ -34,6 +34,7 @@ interface ServiceSettingsView {
     apiKeyConfigured: boolean
     apiKeyMask: string
   }
+  vector: { enabled: boolean; baseUrl: string; model: string; dimension: number; apiKeyConfigured: boolean; apiKeyMask: string }
   updatedAt: string | null
   updatedBy: string | null
 }
@@ -93,6 +94,8 @@ export function ServiceSettingsPage() {
   const [embApiKey, setEmbApiKey] = useState("")
   const [embClearKey, setEmbClearKey] = useState(false)
 
+  const [vector, setVector] = useState({ enabled: false, baseUrl: "", model: "", apiKey: "", clearApiKey: false })
+
   const [saving, setSaving] = useState(false)
   const [saveNotice, setSaveNotice] = useState("")
   const [error, setError] = useState("")
@@ -119,6 +122,7 @@ export function ServiceSettingsPage() {
     setEmbModel(d.embedding.model)
     setEmbApiKey("")
     setEmbClearKey(false)
+    setVector({ enabled: d.vector.enabled, baseUrl: d.vector.baseUrl, model: d.vector.model, apiKey: "", clearApiKey: false })
   }, [query.data])
 
   async function handleSave(event: FormEvent) {
@@ -145,6 +149,7 @@ export function ServiceSettingsPage() {
             enableThinking: chatEnableThinking,
             thinkingStyle: chatThinkingStyle,
           },
+          vector,
           embedding: {
             baseUrl: embBaseUrl.trim(),
             model: embModel.trim(),
@@ -162,11 +167,13 @@ export function ServiceSettingsPage() {
     }
   }
 
-  async function runProbe(kind: "mineru" | "causal-engine" | "chat" | "embedding") {
+  async function runProbe(kind: "mineru" | "causal-engine" | "chat" | "embedding" | "vector-embedding" | "milvus") {
     setProbing(kind)
     setError("")
     try {
       const body =
+        kind === "milvus" ? undefined :
+        kind === "vector-embedding" ? vector :
         kind === "mineru" ? { url: mineruUrl.trim() } :
         kind === "causal-engine" ? { url: causalUrl.trim() } :
         kind === "chat" ? {
@@ -434,6 +441,46 @@ export function ServiceSettingsPage() {
               </div>
             </div>
             <ProbeBanner result={probes["embedding"]} />
+          </div>
+        </section>
+
+        <section className="panel">
+          <div className="panel-bar">
+            <div className="panel-title"><DatabaseIcon size={16} aria-hidden="true" /><strong>全文向量化</strong></div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={probing !== null} onClick={() => runProbe("vector-embedding")}>
+                <PlugZap size={14} aria-hidden="true" />{probing === "vector-embedding" ? "测试中…" : "测试嵌入兼容性"}
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={probing !== null} onClick={() => runProbe("milvus")}>
+                <PlugZap size={14} aria-hidden="true" />{probing === "milvus" ? "测试中…" : "测试 Milvus"}
+              </Button>
+            </div>
+          </div>
+          <div className="causal-create-body">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={vector.enabled} onChange={(event) => setVector({ ...vector, enabled: event.target.checked })} />
+              <span>启用全文向量化、存量对账与正文试搜</span>
+            </label>
+            <div className="causal-create-row">
+              <label>OpenAI 兼容 Base URL<input className="field mono" type="url" required value={vector.baseUrl}
+                onChange={(event) => setVector({ ...vector, baseUrl: event.target.value })} /></label>
+              <label>嵌入模型<input className="field mono" required maxLength={128} value={vector.model}
+                onChange={(event) => setVector({ ...vector, model: event.target.value })} /></label>
+            </div>
+            <div className="causal-create-row">
+              <label>向量维度<input className="field mono" readOnly value={data.vector.dimension} /></label>
+              <label>API Key
+                <div className="flex gap-2">
+                  <input className="field mono flex-1" type="password" autoComplete="new-password" value={vector.apiKey}
+                    placeholder={vector.clearApiKey ? "保存时清空" : data.vector.apiKeyConfigured ? data.vector.apiKeyMask : "未配置"}
+                    onChange={(event) => setVector({ ...vector, apiKey: event.target.value, clearApiKey: false })} />
+                  {(data.vector.apiKeyConfigured || vector.apiKey) && !vector.clearApiKey && <Button type="button" variant="outline" size="sm"
+                    onClick={() => setVector({ ...vector, apiKey: "", clearApiKey: true })}><Eraser size={14} aria-hidden="true" />清空</Button>}
+                </div>
+              </label>
+            </div>
+            <ProbeBanner result={probes["vector-embedding"]} />
+            <ProbeBanner result={probes["milvus"]} />
           </div>
         </section>
 

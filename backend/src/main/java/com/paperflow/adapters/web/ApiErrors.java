@@ -11,6 +11,7 @@ import com.paperflow.job.JobNotFound;
 import com.paperflow.paper.journal.JournalNotFound;
 import com.paperflow.paper.model.PaperConflict;
 import com.paperflow.paper.model.PaperNotFound;
+import com.paperflow.vector.model.VectorException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -81,6 +82,11 @@ public class ApiErrors {
         return response(HttpStatus.CONFLICT, error.code(), error.getMessage());
     }
 
+    @ExceptionHandler(VectorException.class)
+    public ResponseEntity<Error> vectorUnavailable(VectorException error) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, error.code(), error.getMessage());
+    }
+
     @ExceptionHandler(CausalUnavailable.class)
     public ResponseEntity<Error> causalUnavailable(CausalUnavailable error) {
         return response(HttpStatus.SERVICE_UNAVAILABLE, error.code(), error.getMessage());
@@ -134,6 +140,7 @@ public class ApiErrors {
     }
 
     static String code(Exception error) {
+        if (error instanceof VectorException vector) return vector.code();
         if (error instanceof PaperConflict conflict) return conflict.code();
         if (error instanceof PaperNotFound) return "PAPER_NOT_FOUND";
         if (error instanceof JobConflict) return "JOB_CONFLICT";

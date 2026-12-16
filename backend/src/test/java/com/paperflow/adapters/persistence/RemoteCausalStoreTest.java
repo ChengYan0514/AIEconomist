@@ -38,7 +38,7 @@ class RemoteCausalStoreTest {
         PaperMapper mapper = mock(PaperMapper.class);
         var basePaper = new Paper("p1", false, "S1", "J", 2024, "Title", "Alice", null, null, null,
                 "a.pdf", "v2/a.pdf", "PDF", 10L, 1, 1, false, "W1", null, null,
-                PaperStatus.PUBLISHED, CausalStatus.NOT_EXTRACTED, 0, OffsetDateTime.now());
+                PaperStatus.PUBLISHED, CausalStatus.NOT_EXTRACTED, 0, OffsetDateTime.now(), null, null, null);
         when(mapper.getWithClaims("s", "p1", CausalClaimSnapshot.EMPTY)).thenReturn(basePaper);
         when(facts.findPaperSummary("W1")).thenReturn(new PaperSummaryRow(3L, 2L, 3L));
 

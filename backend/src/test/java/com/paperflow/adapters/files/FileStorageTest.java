@@ -63,6 +63,6 @@ class FileStorageTest {
         return new Paper(id, legacy, "S123", "Test Journal", 2024, "Title", "Alice",
                 null, null, null, "paper.pdf", path, "PDF", (long) PDF.length,
                 revision, 1, false, null, null, null,
-                PaperStatus.UNPROCESSED, CausalStatus.PREREQUISITE_MISSING, 0, null);
+                PaperStatus.UNPROCESSED, CausalStatus.PREREQUISITE_MISSING, 0, null, null, null, null);
     }
 }

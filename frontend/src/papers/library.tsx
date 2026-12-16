@@ -17,11 +17,12 @@ import { PageHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
 import { navigate, useLocation } from "../router"
 import type { Job, JobKind, Page, Paper, PaperBlock, PaperJobRecord, PaperStatus } from "../types"
+import { VectorBadge, VectorOverview, VectorSearch, vectorLabels, type VectorStatus } from "./vector"
 import { PaperCsvExport } from "./export"
 import { ArchiveUpload, MetadataForm, ProcessPapers } from "./forms"
 
 const size = 20
-const initial = { q: "", sourceId: "", yearFrom: "", yearTo: "", status: "", causalStatus: "" }
+const initial = { q: "", sourceId: "", yearFrom: "", yearTo: "", status: "", causalStatus: "", vectorStatus: "" }
 type FilterState = typeof initial
 
 export const CAUSAL_STATUS_LABELS: Record<string, [string, string]> = {
@@ -45,6 +46,7 @@ function parseUrl(search: string): { filter: FilterState; archived: boolean } {
   const sp = new URLSearchParams(search)
   const rawStatus = sp.get("status") ?? ""
   const rawCausal = sp.get("causalStatus") ?? ""
+  const rawVector = sp.get("vectorStatus") ?? ""
   return {
     filter: {
       q: sp.get("q") ?? "",
@@ -53,6 +55,7 @@ function parseUrl(search: string): { filter: FilterState; archived: boolean } {
       yearTo: sp.get("yearTo") ?? "",
       status: Object.hasOwn(paperLabels, rawStatus) ? rawStatus : "",
       causalStatus: Object.hasOwn(CAUSAL_STATUS_LABELS, rawCausal) ? rawCausal : "",
+      vectorStatus: Object.hasOwn(vectorLabels, rawVector) ? rawVector : "",
     },
     archived: sp.get("archived") === "true",
   }
@@ -73,7 +76,7 @@ export function Library() {
   const canSelect = !archived && (canProcess || canCausalExtract)
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [dialog, setDialog] = useState<"upload" | "archive" | "process" | "confirm-causal" | null>(null)
+  const [dialog, setDialog] = useState<"upload" | "archive" | "process" | "confirm-causal" | "vector-overview" | "vector-search" | null>(null)
   const [previewPaper, setPreviewPaper] = useState<Paper | null>(null)
   const [density, setDensity] = useTableDensity()
 
@@ -93,7 +96,8 @@ export function Library() {
     setSelected(new Set())
   }, [loc.search])
 
-  const query = params({ ...filter, archived })
+  const query = params({ q: filter.q, sourceId: filter.sourceId, yearFrom: filter.yearFrom,
+    yearTo: filter.yearTo, status: filter.status, causalStatus: filter.causalStatus, archived })
   const result = useQuery<Page<Paper>>("/papers" + params({ ...filter, archived, page, size }))
   const rows = result.data?.items ?? []
 
@@ -172,6 +176,7 @@ export function Library() {
       yearTo: nextFilter.yearTo || undefined,
       status: nextFilter.status || undefined,
       causalStatus: nextFilter.causalStatus || undefined,
+      vectorStatus: nextFilter.vectorStatus || undefined,
       archived: nextArchived ? "true" : undefined,
     })
     const target = "/papers" + search
@@ -246,10 +251,16 @@ export function Library() {
     activeChips.push({ key: "causalStatus", label: `因果抽取状态：${causalLabel}`, clear: () => applyFilter({ ...filter, causalStatus: "" }) })
   }
 
+  if (filter.vectorStatus) activeChips.push({ key: "vectorStatus",
+    label: `向量状态：${vectorLabels[filter.vectorStatus as VectorStatus][0]}`,
+    clear: () => applyFilter({ ...filter, vectorStatus: "" }) })
+
   const causalPartition = dialog === "confirm-causal" ? partitionSelectedForCausal() : null
 
   return <>
     <PageHeader title="论文库" description="按书目、出版来源、发表年份与全文阶段检索典藏文献，点击行即可侧滑预览详情并支持批量处理。" actions={<>
+      <Button type="button" variant="outline" onClick={() => setDialog("vector-overview")}><Database size={15} aria-hidden="true" />向量概览</Button>
+      {can("CONTENT_READ") && <Button type="button" variant="outline" onClick={() => setDialog("vector-search")}><Search size={15} aria-hidden="true" />试搜正文</Button>}
       {can("PAPER_CSV_EXPORT") && <PaperCsvExport query={query} />}
       {canWrite && <Button type="button" variant="outline" onClick={() => setDialog("upload")}><Plus size={15} aria-hidden="true" />上传单篇</Button>}
       {canJob("ORIGINAL_IMPORT") && <Button type="button" onClick={() => setDialog("archive")}><Upload size={15} aria-hidden="true" />批量导入</Button>}
@@ -278,6 +289,10 @@ export function Library() {
           <option value="PREREQUISITE_MISSING">前置未完成</option>
           <option value="EXTRACTING">抽取中</option>
           <option value="PENDING_REVIEW">待审核</option>
+        </select>
+        <select className="field" aria-label="向量状态" value={draft.vectorStatus} onChange={(event) => update("vectorStatus", event.target.value)}>
+          <option value="">向量状态</option>
+          {Object.entries(vectorLabels).map(([status, [label]]) => <option key={status} value={status}>{label}</option>)}
         </select>
         <div className="filter-actions">
           <Button type="button" variant="ghost" size="sm" aria-expanded={showMoreFilters} onClick={() => setShowMoreFilters((v) => !v)}>
@@ -386,6 +401,7 @@ export function Library() {
                 <th scope="col">年份</th>
                 <th scope="col">全文状态</th>
                 <th scope="col">因果抽取状态</th>
+                <th scope="col">全文向量</th>
                 <th scope="col">OpenAlex</th>
                 <th scope="col" className="preview-col"><span className="sr-only">快览</span></th>
               </tr>
@@ -446,6 +462,7 @@ export function Library() {
                       tooltip={causalStatusTooltip(cStatus)}
                     />
                   </td>
+                  <td><VectorBadge status={paper.vectorStatus} count={paper.vectorChunkCount} /></td>
                   <td className="association-cell">
                     {paper.matchedWorkId ? (
                       <>
@@ -481,6 +498,10 @@ export function Library() {
     {previewPaper && <PaperQuickDrawer paper={previewPaper} onClose={() => setPreviewPaper(null)} />}
     {canWrite && dialog === "upload" && <MetadataForm close={() => setDialog(null)} done={(paper) => { setDialog(null); navigate(paperPath(paper.paperId)) }} />}
     {canJob("ORIGINAL_IMPORT") && dialog === "archive" && <ArchiveUpload close={() => setDialog(null)} />}
+    {dialog === "vector-overview" && <Modal title="全文向量" onClose={() => setDialog(null)}>
+      <div className="modal-body"><VectorOverview canSync={canJob("VECTOR_SYNC")} /></div>
+    </Modal>}
+    {dialog === "vector-search" && <Modal title="正文混合检索" onClose={() => setDialog(null)}><VectorSearch /></Modal>}
     {canProcess && dialog === "process" && <ProcessPapers ids={[...selected]} defaultSourceId={filter.sourceId} close={() => setDialog(null)} />}
     {canCausalExtract && dialog === "confirm-causal" && causalPartition && (
       <Modal

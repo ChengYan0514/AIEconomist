@@ -323,6 +323,7 @@ paths:
         - {name: archived, in: query, schema: {type: boolean, default: false}}
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/Size'}
+        - {name: vectorStatus, in: query, schema: {$ref: '#/components/schemas/VectorStatus'}}
       responses:
         '200':
           description: 论文分页，最近编辑在前
@@ -386,7 +387,7 @@ paths:
     get:
       operationId: checkSystemStatus
       description: >-
-        仅系统管理员可用。每次请求先通过数据库重新校验会话与权限，再独立检查六项依赖。
+        仅系统管理员可用。每次请求先通过数据库重新校验会话与权限，再独立检查八项依赖。
         进入检查后，某项不可用时仍返回其余结果。若数据库不可用导致会话无法校验，请求失败，
         页面保留上次结果及检查时间，并提示刷新失败。响应禁止缓存。
       responses:
@@ -405,21 +406,27 @@ paths:
                 oneOf:
                   - $ref: '#/components/responses/Error/content/application~1json/schema'
                   - type: object
+                    required: [timestamp, status, error, path]
+                    properties:
+                      timestamp: {type: string, format: date-time}
+                      status: {type: integer, const: 500}
+                      error: {type: string}
+                      path: {type: string}
   /service-settings:
     get:
       operationId: getServiceSettings
       description: 需要 SYSTEM_MANAGE。读取当前生效的 MinerU、因果抽取引擎、对话大模型与嵌入模型配置（API Key 仅返回脱敏状态与掩码）。
       responses:
-        '200': {description: 当前生效的服务配置, content: {application/json: {schema: {type: object}}}}
+        '200': {description: 当前生效的服务配置, content: {application/json: {schema: {type: object, properties: {vector: {$ref: '#/components/schemas/VectorSettings'}}}}}}
         '403': {$ref: '#/components/responses/Error'}
     put:
       operationId: updateServiceSettings
       description: 需要 SYSTEM_MANAGE。保存服务与模型配置并立即热生效，写入审计日志。API Key 留空表示保持原有密钥，传 clearApiKey=true 表示清除密钥以使用本地免密模型。
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object}}}
+        content: {application/json: {schema: {type: object, properties: {vector: {$ref: '#/components/schemas/VectorSettingsUpdate'}}}}}
       responses:
-        '200': {description: 更新后的生效配置, content: {application/json: {schema: {type: object}}}}
+        '200': {description: 更新后的生效配置, content: {application/json: {schema: {type: object, properties: {vector: {$ref: '#/components/schemas/VectorSettings'}}}}}}
         '400': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /service-settings/test/mineru:
@@ -458,12 +465,6 @@ paths:
         content: {application/json: {schema: {type: object}}}
       responses:
         '200': {description: 探测结果, content: {application/json: {schema: {type: object}}}}
-                    required: [timestamp, status, error, path]
-                    properties:
-                      timestamp: {type: string, format: date-time}
-                      status: {type: integer, const: 500}
-                      error: {type: string}
-                      path: {type: string}
   /audit-events:
     get:
       operationId: listAuditEvents
@@ -736,6 +737,104 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /papers/{paperId}/vector:
+    parameters:
+      - {name: paperId, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getPaperVector
+      description: 需要 PAPER_READ。
+      responses:
+        '200': {$ref: '#/components/responses/PaperVector'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: removePaperVector
+      description: 需要 FULL_TEXT_IMPORT 和 JOB_READ。立即取消检索资格，后台清理平台切片。保留历史切片。
+      responses:
+        '202': {$ref: '#/components/responses/PaperVector'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /vector/overview:
+    get:
+      operationId: getVectorOverview
+      description: 需要 PAPER_READ。
+      responses:
+        '200':
+          description: 向量状态与集合统计
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [counts, collectionName, collectionChunkCount]
+                properties:
+                  counts: {type: object, additionalProperties: {type: integer, format: int64, minimum: 0}}
+                  collectionName: {type: string}
+                  collectionChunkCount: {type: [integer, 'null'], format: int64}
+        '403': {$ref: '#/components/responses/Error'}
+  /vector/sync:
+    post:
+      operationId: syncPaperVectors
+      description: 需要 FULL_TEXT_IMPORT 和 JOB_READ。同一集合已有对账任务时返回现有任务 ID。
+      responses:
+        '202':
+          description: 已接受存量对账
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobId]
+                properties:
+                  jobId: {type: string, format: uuid}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /vector/search:
+    post:
+      operationId: searchPaperVectors
+      description: 需要 PAPER_READ 和 CONTENT_READ。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string, minLength: 1, maxLength: 2000}
+                topK: {type: integer, minimum: 1, maximum: 50, default: 10}
+                sourceId: {type: string, maxLength: 128}
+                yearFrom: {type: integer, minimum: 1000, maximum: 9999}
+                yearTo: {type: integer, minimum: 1000, maximum: 9999}
+      responses:
+        '200':
+          description: 当前已发布全文的混合检索结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hits, candidateLimitReached]
+                properties:
+                  hits: {type: array, items: {$ref: '#/components/schemas/VectorHit'}}
+                  candidateLimitReached: {type: boolean}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /service-settings/test/vector-embedding:
+    post:
+      operationId: testVectorEmbedding
+      description: 需要 SYSTEM_MANAGE。实时验证向量维数与存量兼容性。
+      requestBody:
+        content: {application/json: {schema: {$ref: '#/components/schemas/VectorSettingsUpdate'}}}
+      responses:
+        '200': {$ref: '#/components/responses/VectorProbe'}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /service-settings/test/milvus:
+    post:
+      operationId: testMilvus
+      description: 需要 SYSTEM_MANAGE。校验集合 schema、索引与连通性。
+      responses:
+        '200': {$ref: '#/components/responses/VectorProbe'}
+        '403': {$ref: '#/components/responses/Error'}
   /jobs:
     get:
       operationId: listJobs
@@ -770,7 +869,8 @@ paths:
               type: object
               required: [kind]
               properties:
-                kind: {type: string, enum: [PARSE, PUBLISH, MATCH, METADATA]}
+                kind: {type: string, enum: [PARSE, PUBLISH, MATCH, METADATA, VECTORIZE]}
+                force: {type: boolean, default: false, description: 仅用于 VECTORIZE，替换已有向量。}
                 paperIds:
                   type: array
                   description: 服务端将重复论文 ID 去重。
@@ -784,6 +884,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /jobs/{jobId}:
     parameters: [{$ref: '#/components/parameters/JobId'}]
     get:
@@ -1098,6 +1199,20 @@ components:
     NoStore:
       schema: {type: string, const: no-store}
   responses:
+    PaperVector:
+      description: 论文向量详情
+      content: {application/json: {schema: {$ref: '#/components/schemas/PaperVector'}}}
+    VectorProbe:
+      description: 向量依赖探测结果
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: {type: boolean}
+              message: {type: string}
+              latencyMs: {type: integer, format: int64}
+              detail: {type: string}
     Error:
       description: 统一错误响应
       content:
@@ -1247,14 +1362,14 @@ components:
       properties:
         checks:
           type: array
-          minItems: 7
-          maxItems: 7
+          minItems: 8
+          maxItems: 8
           description: 每项依赖恰好返回一个结果。
           items: {$ref: '#/components/schemas/DependencyCheck'}
         configuration:
           type: object
           additionalProperties: false
-          required: [version, maxOriginalBytes, maxZipBytes, maxJobTargets, causalEnabled, causalDefaultMode, causalMaxBatchTargets]
+          required: [version, maxOriginalBytes, maxZipBytes, maxJobTargets, causalEnabled, causalDefaultMode, causalMaxBatchTargets, vectorEnabled, vectorCollectionName, vectorModel, vectorDimension]
           properties:
             version: {type: string, description: 当前应用的构建版本}
             maxOriginalBytes: {type: integer, format: int64, minimum: 0}
@@ -1263,6 +1378,10 @@ components:
             causalEnabled: {type: boolean}
             causalDefaultMode: {type: string, enum: [RAW, STANDARDIZED]}
             causalMaxBatchTargets: {type: integer, minimum: 1}
+            vectorEnabled: {type: boolean}
+            vectorCollectionName: {type: string}
+            vectorModel: {type: string}
+            vectorDimension: {type: integer, const: 2048}
     DependencyCheck:
       type: object
       additionalProperties: false
@@ -1270,7 +1389,7 @@ components:
       properties:
         dependency:
           type: string
-          enum: [POSTGRESQL, MINERU, STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE]
+          enum: [POSTGRESQL, MINERU, STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE, MILVUS, VECTOR_EMBEDDING]
         state: {type: string, enum: [HEALTHY, UNAVAILABLE, NOT_CHECKED]}
         checkedAt: {type: [string, 'null'], format: date-time, description: 取得结果的时间。未检查时为空。}
         message: {type: string, description: 固定的简短说明，不包含部署配置或底层异常文本。}
@@ -1427,6 +1546,9 @@ components:
       type: object
       required: [paperId, sourceId, sourceName, year, title, authors, doi, url, provider, originalName, originalType, originalSize, version, revision, status, archived, legacy, hasOriginal, matchedWorkId, latestParseId, publishedParseId, updatedAt]
       properties:
+        vectorStatus: {anyOf: [{$ref: '#/components/schemas/VectorStatus'}, {type: 'null'}]}
+        vectorChunkCount: {type: [integer, 'null'], minimum: 1}
+        vectorizedAt: {type: [string, 'null'], format: date-time}
         sourceId: {type: [string, 'null']}
         year: {type: [integer, 'null']}
         title: {type: [string, 'null']}
@@ -1461,9 +1583,55 @@ components:
         text: {type: [string, 'null']}
         hasAsset: {type: boolean}
         attributes: {type: object}
+    VectorStatus:
+      type: string
+      enum: [VECTORIZING, STALE, PREREQUISITE_MISSING, INDEXED, FAILED, UNINDEXED]
+    PaperVector:
+      type: object
+      required: [vectorStatus, vectorChunkCount, dimension, cleanupPending]
+      properties:
+        vectorStatus: {$ref: '#/components/schemas/VectorStatus'}
+        source: {type: [string, 'null'], enum: [PLATFORM, LEGACY, null]}
+        vectorChunkCount: {type: integer, minimum: 0}
+        collectionName: {type: string}
+        modelName: {type: [string, 'null']}
+        dimension: {type: integer, const: 2048}
+        vectorizedAt: {type: [string, 'null'], format: date-time}
+        lastError: {type: [string, 'null']}
+        cleanupPending: {type: boolean}
+    VectorHit:
+      type: object
+      properties:
+        paperId: {type: string}
+        title: {type: [string, 'null']}
+        authors: {type: [string, 'null']}
+        fileRevision: {type: integer, format: int64}
+        publishedParseId: {type: [string, 'null'], format: uuid}
+        sectionTitle: {type: string}
+        text: {type: string}
+        startBlockSeq: {type: integer, format: int64}
+        endBlockSeq: {type: integer, format: int64}
+        score: {type: number}
+    VectorSettings:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        baseUrl: {type: string, format: uri}
+        model: {type: string, maxLength: 128}
+        dimension: {type: integer, const: 2048, readOnly: true}
+        apiKeyConfigured: {type: boolean}
+        apiKeyMask: {type: string}
+    VectorSettingsUpdate:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        baseUrl: {type: string, format: uri}
+        model: {type: string, maxLength: 128}
+        apiKey: {type: string, writeOnly: true}
+        clearApiKey: {type: boolean}
     JobKind:
       type: string
-      enum: [ORIGINAL_IMPORT, PARSE, PUBLISH, METADATA, MATCH]
+      enum: [ORIGINAL_IMPORT, PARSE, PUBLISH, METADATA, MATCH, VECTORIZE, VECTOR_SYNC]
     JobState:
       type: string
       enum: [READY, QUEUED, RUNNING, SUCCEEDED, FAILED, PARTIAL]

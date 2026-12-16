@@ -1,5 +1,7 @@
+import type { VectorStatus } from "./papers/vector"
+
 export type PaperStatus = "UNPROCESSED" | "READY" | "PUBLISHED" | "FAILED" | "UNSUPPORTED"
-export type JobKind = "ORIGINAL_IMPORT" | "PARSE" | "PUBLISH" | "MATCH" | "METADATA"
+export type JobKind = "ORIGINAL_IMPORT" | "PARSE" | "PUBLISH" | "MATCH" | "METADATA" | "VECTORIZE" | "VECTOR_SYNC"
 export type JobItemState = "READY" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "SKIPPED" | "FAILED"
 export type JobState = Exclude<JobItemState, "SKIPPED"> | "PARTIAL"
 
@@ -99,6 +101,9 @@ export interface Paper {
   causalStatus?: "EXTRACTING" | "PENDING_REVIEW" | "EXTRACTED" | "EXTRACTED_NO_CAUSAL" | "FAILED" | "PREREQUISITE_MISSING" | "NOT_EXTRACTED"
   causalClaimCount?: number
   updatedAt: string | null
+  vectorStatus?: VectorStatus | null
+  vectorChunkCount?: number | null
+  vectorizedAt?: string | null
 }
 
 export interface PaperBlock {
@@ -132,7 +137,7 @@ export interface Job {
   createdAt: string
   finishedAt: string | null
   confirmedAt: string | null
-  scope: { sourceId?: string; filename?: string; yearFrom?: number; yearTo?: number; selectedCount?: number }
+  scope: { sourceId?: string; filename?: string; yearFrom?: number; yearTo?: number; selectedCount?: number; collectionName?: string; force?: boolean }
 }
 
 export interface Work {
@@ -155,6 +160,13 @@ export interface JobItem {
     candidateSource?: { sourceId: string; name: string | null } | null
     matched?: boolean
     imported?: number
+    chunkCount?: number
+    scanned?: number
+    claimed?: number
+    missing?: number
+    conflicting?: number
+    incomplete?: number
+    elapsedMs?: number
     paperId?: string
   } | null
   preflight: OriginalPreflight | null

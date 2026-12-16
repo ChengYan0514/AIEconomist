@@ -85,7 +85,7 @@ public final class WorkspaceAccess {
         Permission permission = switch (kind) {
             case ORIGINAL_IMPORT -> PAPER_WRITE;
             case PARSE -> PDF_PARSE;
-            case PUBLISH -> FULL_TEXT_IMPORT;
+            case PUBLISH, VECTORIZE, VECTOR_SYNC -> FULL_TEXT_IMPORT;
             case MATCH, METADATA -> OPENALEX_MANAGE;
         };
         if (!access.permissions().contains(permission)) throw denied(access, permission, action, "JOB", objectId);

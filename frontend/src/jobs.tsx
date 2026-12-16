@@ -57,7 +57,7 @@ export function Jobs() {
         rows.length === 0 ? <Empty title="没有符合条件的任务">上传 ZIP 或提交论文处理后，任务会出现在这里。</Empty> :
           <div className="table-scroll"><table className="data-table job-table" data-density={density}><thead><tr><th>任务</th><th>状态</th><th>进度</th><th>发起人</th><th>提交时间</th><th>操作</th></tr></thead>
             <tbody>{rows.map((job) => <tr key={job.jobId}>
-              <td className="title-cell"><a href={jobPath(job.jobId)}>{jobKinds[job.kind]}</a><small className={job.scope?.sourceId && !job.scope?.filename ? "mono" : undefined}>{job.scope?.filename || job.scope?.sourceId || "所选论文"}</small></td>
+              <td className="title-cell"><a href={jobPath(job.jobId)}>{jobKinds[job.kind]}</a><small className={job.scope?.sourceId && !job.scope?.filename ? "mono" : undefined}>{job.scope?.filename || job.scope?.sourceId || job.scope?.collectionName || "所选论文"}</small></td>
               <td><JobChip status={job.state} /></td>
               <td><JobProgress job={job} /></td><td className="mono muted">{job.username}</td><td className="table-date">{dateLabel(job.createdAt)}</td>
               <td><Button asChild variant="ghost" size="sm"><a href={jobPath(job.jobId)}>查看任务</a></Button></td>
@@ -108,7 +108,7 @@ export function JobDetail({ id }: { id: string }) {
       <a href="/jobs" className="back-link"><ArrowLeft size={14} aria-hidden="true" />返回导入与处理</a>
       {job.retryOf && <a href={jobPath(job.retryOf)} className="back-link">查看原任务</a>}
     </div>}
-      description={job.scope?.filename || job.scope?.sourceId || "所选论文"} actions={<>
+      description={job.scope?.filename || job.scope?.sourceId || job.scope?.collectionName || "所选论文"} actions={<>
         {reviewing && job.ready > 0 && canJob("ORIGINAL_IMPORT") && <Button disabled={busy} onClick={() => action("confirm")}>确认导入 {job.ready} 条</Button>}
         {canJob(job.kind) && job.canRetry &&
           <Button disabled={busy} variant="outline" onClick={() => action("retry")}><RotateCcw size={15} aria-hidden="true" />重试失败项</Button>}
@@ -143,7 +143,7 @@ export function JobDetail({ id }: { id: string }) {
           <tbody>{itemPage.items.map((item) => {
             const candidates = job.kind === "MATCH" ? item.result?.candidates : undefined
             const importedPaper = item.result?.paperId ?? (item.state === "SUCCEEDED" ? item.paperId : null)
-            const linkedPaper = can("PAPER_READ") && (zipImport ? item.preflight?.existingPaperId ?? importedPaper : item.paperId)
+            const linkedPaper = job.kind !== "VECTOR_SYNC" && can("PAPER_READ") && (zipImport ? item.preflight?.existingPaperId ?? importedPaper : item.paperId)
             return <tr key={item.sequence}>
               {zipImport && <td className="mono muted">{item.sequence}</td>}
               <td className="title-cell">{linkedPaper ? <a href={paperPath(linkedPaper)}>{item.target}</a> : item.target}</td>
@@ -158,6 +158,11 @@ export function JobDetail({ id }: { id: string }) {
                     <StatusBadge tone="warning" label="待确认匹配" />}
                 </div></td>
                 <td className="result-cell"><span>{(item.message !== item.preflight?.reason && item.message) || "—"}</span>
+                  {job.kind === "VECTORIZE" && item.result?.chunkCount != null && <small className="block muted">{item.result.chunkCount} 个切片</small>}
+                  {job.kind === "VECTOR_SYNC" && item.result?.scanned != null && <small className="block muted">
+                    已扫描 {item.result.scanned} · 已认领 {item.result.claimed} · 未命中 {item.result.missing}
+                    {" · "}冲突 {item.result.conflicting} · 缺块 {item.result.incomplete}
+                  </small>}
                   {canJob("PUBLISH") && job.kind === "PARSE" && item.state === "SUCCEEDED" && item.paperId && <PublishParsed paperId={item.paperId} />}
                   {candidates && candidates.length > 1 && item.paperId && canJob("MATCH") && can("PAPER_READ") &&
                     <CandidateReview paperId={item.paperId} candidates={candidates}

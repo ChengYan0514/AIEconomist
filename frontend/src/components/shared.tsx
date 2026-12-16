@@ -39,6 +39,7 @@ export const jobLabels: Record<JobState | JobItemState, [string, string]> = {
 }
 
 export const jobKinds: Record<JobKind, string> = {
+  VECTORIZE: "全文向量化", VECTOR_SYNC: "向量存量对账",
   ORIGINAL_IMPORT: "原始文件导入",
   PARSE: "文件解析",
   PUBLISH: "全文导入",

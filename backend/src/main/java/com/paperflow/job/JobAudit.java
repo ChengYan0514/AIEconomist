@@ -13,7 +13,7 @@ public final class JobAudit {
         this.audit = audit;
     }
 
-    void submitted(String actor, String action, JobSummary job) {
+    public void submitted(String actor, String action, JobSummary job) {
         Map<String, Object> summary = new HashMap<>();
         summary.put("jobKind", job.kind().name());
         summary.put("totalItems", job.total());
@@ -33,12 +33,13 @@ public final class JobAudit {
         }
     }
 
-    void executed(String actor, JobItem item, String state, String code, Long revision) {
+    public void executed(String actor, JobItem item, String state, String code, Long revision) {
         item(actor, "JOB_EXECUTE", item, state, code, revision);
         if (item.paperId() == null || "SKIPPED".equals(state)) return;
         switch (item.kind()) {
             case ORIGINAL_IMPORT -> paper(actor, "PAPER_IMPORT", item, state, code, revision);
             case PUBLISH -> paper(actor, "PAPER_PUBLISH", item, state, code, revision);
+            case VECTORIZE -> paper(actor, "PAPER_VECTORIZE", item, state, code, revision);
             default -> {}
         }
     }

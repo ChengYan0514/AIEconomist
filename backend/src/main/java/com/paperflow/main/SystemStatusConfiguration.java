@@ -9,6 +9,9 @@ import com.paperflow.main.CausalConfiguration.CausalDatabase;
 import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.systemstatus.SystemStatus;
 import com.paperflow.systemstatus.SystemStatus.Probe;
+import com.paperflow.vector.VectorCompatibility;
+import com.paperflow.vector.VectorIndex;
+import com.paperflow.vector.model.VectorOptions;
 import jakarta.servlet.MultipartConfigElement;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.info.BuildProperties;
@@ -27,7 +30,7 @@ class SystemStatusConfiguration {
             DataSource source, CausalDatabase causalDb, FileStorage files,
             WorkspaceProperties config, CausalProperties causal, ServiceSettingsService settings,
             HttpCausalExtractor causalExtractor, BuildProperties build,
-            ObjectProvider<MultipartConfigElement> multipart
+            ObjectProvider<MultipartConfigElement> multipart, VectorOptions vector, VectorIndex index, VectorCompatibility compatibility
     ) {
         var database = new DatabaseStatus(source, config.openalexSchema());
         var timeout = config.mineruTimeout().compareTo(SystemStatus.CHECK_TIMEOUT) < 0
@@ -40,12 +43,17 @@ class SystemStatusConfiguration {
                 new Probe(OPENALEX_SNAPSHOT, database::checkSnapshot, "快照表可读", "无法读取必需的快照表", "快照查询超时"),
                 new Probe(CAUSAL_DATABASE, () -> database.checkCausal(causalDb.dataSource()), "因果事实表可读", "因果库不可用或缺少必需表", "因果库查询超时"),
                 new Probe(CAUSAL_ENGINE, causalExtractor::checkHealth, "抽取引擎响应正常", "抽取引擎不可用", "抽取引擎连接超时",
-                        () -> settings.current().causal().enabled(), "因果抽取未启用")
-        ), () -> effectiveConfiguration(build, multipart.getIfAvailable(), causal, settings));
+                        () -> settings.current().causal().enabled(), "因果抽取未启用"),
+                new Probe(MILVUS, index::checkSchema, "集合与索引检查通过", "Milvus 集合不可用", "Milvus 查询超时",
+                        () -> settings.current().vector().enabled(), "全文向量化未启用"),
+                new Probe(VECTOR_EMBEDDING, () -> compatibility.require(settings.current().vector()),
+                        "向量兼容性检查通过", "嵌入服务不可用或向量不兼容", "嵌入服务查询超时",
+                        () -> settings.current().vector().enabled(), "全文向量化未启用")
+        ), () -> effectiveConfiguration(build, multipart.getIfAvailable(), causal, settings, vector));
     }
 
     private SystemStatus.Configuration effectiveConfiguration(
-            BuildProperties build, MultipartConfigElement multipart, CausalProperties causal, ServiceSettingsService settings
+            BuildProperties build, MultipartConfigElement multipart, CausalProperties causal, ServiceSettingsService settings, VectorOptions vector
     ) {
         long limit = Long.MAX_VALUE;
         if (multipart != null) {
@@ -55,6 +63,8 @@ class SystemStatusConfiguration {
         var currentCausal = settings.current().causal();
         return new SystemStatus.Configuration(build.getVersion(), Math.min(limit, FileStorage.MAX_PDF_BYTES),
                 Math.min(limit, FileStorage.MAX_ZIP_BYTES), JobService.MAX_TARGETS,
-                currentCausal.enabled(), currentCausal.defaultMode().name(), causal.maxBatchTargets());
+                currentCausal.enabled(), currentCausal.defaultMode().name(), causal.maxBatchTargets(),
+                settings.current().vector().enabled(), vector.collection(), settings.current().vector().model(),
+                VectorOptions.DIMENSION);
     }
 }

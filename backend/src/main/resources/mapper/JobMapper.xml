@@ -71,7 +71,7 @@
         SELECT count(*) FROM v2_job_item <include refid="itemFilters"/>
     </select>
     <sql id="paperHistoryFilter">
-        WHERE i.paper_id = #{paperId}
+        WHERE i.paper_id = #{paperId} AND i.kind != 'VECTOR_SYNC'
           AND (i.kind != 'ORIGINAL_IMPORT' OR i.state = 'SUCCEEDED'
                OR (i.state = 'SKIPPED' AND i.result->>'paperId' = i.paper_id))
     </sql>
@@ -100,7 +100,7 @@
     <select id="claim" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
         WITH chosen AS (
             SELECT i.job_id, i.sequence FROM v2_job_item i JOIN v2_job j USING (job_id)
-            WHERE i.state = 'QUEUED'
+            WHERE i.state = 'QUEUED' AND i.kind NOT IN ('VECTORIZE', 'VECTOR_SYNC')
             ORDER BY j.created_at, i.sequence, i.job_id LIMIT 1 FOR UPDATE OF i SKIP LOCKED
         ), claimed AS (
             UPDATE v2_job_item i SET state = 'RUNNING', claim_until = now() + #{seconds} * interval '1 second'
@@ -110,7 +110,7 @@
     </select>
     <select id="expireClaims" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
         UPDATE v2_job_item SET state = 'FAILED', claim_until = NULL, finished_at = now(), message = '任务执行中断，可重试'
-        WHERE state = 'RUNNING' AND claim_until &lt;= clock_timestamp()
+        WHERE state = 'RUNNING' AND kind NOT IN ('VECTORIZE', 'VECTOR_SYNC') AND claim_until &lt;= clock_timestamp()
         RETURNING <include refid="itemFields"/>
     </select>
     <select id="username" resultType="string">

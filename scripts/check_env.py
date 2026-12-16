@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLACEHOLDER_SOURCES = (
     ROOT / "backend/src/main/resources/application.yml",
     ROOT / "backend/src/main/java/com/paperflow/main/SettingsConfiguration.java",
+    ROOT / "backend/src/main/java/com/paperflow/main/VectorConfiguration.java",
     ROOT / "compose.yaml",
 )
 VITE_CONFIG = ROOT / "frontend/vite.config.ts"
@@ -43,6 +44,11 @@ UI_MANAGED_VARS = {
     "CAUSAL_EMBEDDING_BASE_URL",
     "CAUSAL_EMBEDDING_MODEL",
     "CAUSAL_EMBEDDING_API_KEY",
+    "PAPERFLOW_VECTOR_ENABLED",
+    "VECTOR_EMBEDDING_BASE_URL",
+    "VECTOR_EMBEDDING_MODEL",
+    "VECTOR_EMBEDDING_DIM",
+    "VECTOR_EMBEDDING_API_KEY",
 }
 
 LEGACY_COMPAT_VARS = {"PAPERFLOW_LEGACY_STORAGE", "DATA_ROOT"}
