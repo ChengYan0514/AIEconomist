@@ -50,6 +50,38 @@ class OverviewHttpTest {
         assertArchived(admin, "PUBLISHED", "legacy-archived");
     }
 
+    @Test
+    void installsReadIndexesAndKeepsTheExistingViewAndCoveringIndexes() {
+        var indexes = jdbc.queryForList("""
+                SELECT indexname, indexdef FROM pg_indexes
+                WHERE schemaname = current_schema()
+                """).stream().collect(java.util.stream.Collectors.toMap(
+                row -> (String) row.get("indexname"), row -> (String) row.get("indexdef")));
+        assertThat(indexes).containsKeys("v2_paper_journal_agg", "v2_causal_run_paper_status");
+        assertThat(indexes.get("v2_paper_active_recent")).endsWith(
+                "(updated_at DESC NULLS LAST, paper_id) WHERE (archived_at IS NULL)");
+        assertThat(indexes.get("v2_paper_source_recent")).endsWith(
+                "(source_id, updated_at DESC NULLS LAST, paper_id) WHERE (archived_at IS NULL)");
+        assertThat(indexes.get("v2_job_item_state_sequence")).endsWith("(job_id, state, sequence)");
+        assertThat(indexes.get("v2_audit_event_object_recent")).endsWith("(object_type, object_id, occurred_at DESC, event_id DESC)");
+        assertThat(jdbc.queryForObject("SELECT to_regclass('v2_paper_read')::text", String.class))
+                .isEqualTo("v2_paper_read");
+    }
+
+    @Test
+    void vectorFilterAppliesBeforePaginationAndCsvUsesTheSameFilter() throws Exception {
+        var admin = new WorkspaceHttp(mvc, json).login("integration", "workspace-test-password");
+        mvc.perform(get("/api/papers").session(admin).param("q", "GACY-00")
+                        .param("vectorStatus", "UNINDEXED").param("archived", "all").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].paperId").value("legacy-001"));
+        var export = mvc.perform(get("/api/papers/export").session(admin)
+                        .param("q", "GACY-00").param("vectorStatus", "STALE").param("archived", "all"))
+                .andExpect(request().asyncStarted()).andReturn();
+        var csv = mvc.perform(asyncDispatch(export)).andExpect(status().isOk()).andReturn();
+        assertThat(csv.getResponse().getContentAsString(StandardCharsets.UTF_8).lines()).hasSize(1);
+    }
+
     private void assertCountAndExport(MockHttpSession admin, String paperStatus, String legacyId, String currentId)
             throws Exception {
         mvc.perform(get("/api/papers").session(admin)

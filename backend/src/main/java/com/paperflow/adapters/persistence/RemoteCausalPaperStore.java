@@ -3,6 +3,7 @@ package com.paperflow.adapters.persistence;
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.paper.manage.PaperStore;
 import com.paperflow.paper.model.Paper;
+import com.paperflow.paper.model.PaperCsvRow;
 import com.paperflow.paper.model.PaperFilter;
 import com.paperflow.paper.model.PaperMetadata;
 import com.paperflow.paper.model.StoredOriginal;
@@ -39,7 +40,7 @@ public final class RemoteCausalPaperStore implements PaperStore {
     }
 
     @Override
-    public long export(String schema, PaperFilter filter, Consumer<Paper> output) {
+    public long export(String schema, PaperFilter filter, Consumer<PaperCsvRow> output) {
         CausalClaimSnapshot claims = filter.causalStatus() == null
                 ? CausalClaimSnapshot.EMPTY
                 : CausalClaimSnapshot.from(causalFacts);
@@ -53,6 +54,8 @@ public final class RemoteCausalPaperStore implements PaperStore {
                 : CausalClaimSnapshot.from(causalFacts);
         return mapper.countWithClaims(filter, claims);
     }
+
+    @Override public List<StatusCount> activeStatusCounts() { return mapper.activeStatusCounts(); }
 
     @Override public List<IdentityRow> atSourceYear(String sourceId, int year) { return mapper.atSourceYear(sourceId, year); }
     @Override public List<String> range(String sourceId, Integer yearFrom, Integer yearTo, int limit) { return mapper.range(sourceId, yearFrom, yearTo, limit); }

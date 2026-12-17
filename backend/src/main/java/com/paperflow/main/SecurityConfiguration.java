@@ -20,6 +20,7 @@ import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -90,13 +91,16 @@ class SecurityConfiguration {
                 .build();
     }
 
-    private void configureRoutes(org.springframework.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer<HttpSecurity>
-            .AuthorizationManagerRequestMatcherRegistry rules, WorkspaceAccess access) {
+    private void configureRoutes(AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry rules,
+                                 WorkspaceAccess access) {
+        configureAccountRoutes(rules, access);
+        configurePaperRoutes(rules, access);
+        configureWorkspaceRoutes(rules, access);
+    }
+
+    private void configureAccountRoutes(AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry rules,
+                                        WorkspaceAccess access) {
         String[] auditPaths = {"/api/audit-events", "/api/audit-events/**"};
-        String[] contentPaths = {"/api/papers/{paperId}/file", "/api/papers/{paperId}/blocks", "/api/papers/{paperId}/blocks/{sequence}/asset"};
-        String[] paperPaths = {"/api/papers", "/api/papers/{paperId}", "/api/journals", "/api/journals/{sourceId}"};
-        var sourceAccess = access.requireAny(PAPER_READ, PDF_PARSE, FULL_TEXT_IMPORT);
-        var csvAccess = access.requireAction(PAPER_CSV_EXPORT, "PAPER_CSV_EXPORT", "PAPER_COLLECTION", "papers");
         rules.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                 .requestMatchers(GET, "/api/csrf").permitAll()
                 .requestMatchers(POST, "/api/session").permitAll()
@@ -114,7 +118,16 @@ class SecurityConfiguration {
                 .requestMatchers(PATCH, "/api/users/{username}").access(access.requireAction(SYSTEM_MANAGE, "USER_UPDATE", "USER", null))
                 .requestMatchers(PUT, "/api/users/{username}/status").access(access.requireAction(SYSTEM_MANAGE, "USER_STATUS_CHANGE", "USER", null))
                 .requestMatchers(POST, "/api/users/{username}/reset-password").access(access.requireAction(SYSTEM_MANAGE, "USER_PASSWORD_RESET", "USER", null))
-                .requestMatchers("/api/users", "/api/users/**", "/api/roles", "/api/roles/**").access(access.require(SYSTEM_MANAGE))
+                .requestMatchers("/api/users", "/api/users/**", "/api/roles", "/api/roles/**").access(access.require(SYSTEM_MANAGE));
+    }
+
+    private void configurePaperRoutes(AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry rules,
+                                      WorkspaceAccess access) {
+        String[] contentPaths = {"/api/papers/{paperId}/file", "/api/papers/{paperId}/blocks", "/api/papers/{paperId}/blocks/{sequence}/asset"};
+        String[] paperPaths = {"/api/papers", "/api/papers/{paperId}", "/api/journals", "/api/journals/{sourceId}", "/api/overview/summary"};
+        var sourceAccess = access.requireAny(PAPER_READ, PDF_PARSE, FULL_TEXT_IMPORT);
+        var csvAccess = access.requireAction(PAPER_CSV_EXPORT, "PAPER_CSV_EXPORT", "PAPER_COLLECTION", "papers");
+        rules
                 .requestMatchers(GET, "/api/sources").access(sourceAccess)
                 .requestMatchers(HEAD, "/api/sources").access(sourceAccess)
                 .requestMatchers(GET, "/api/papers/export").access(csvAccess)
@@ -131,7 +144,12 @@ class SecurityConfiguration {
                 .requestMatchers(GET, paperPaths).access(access.require(PAPER_READ))
                 .requestMatchers(HEAD, paperPaths).access(access.require(PAPER_READ))
                 .requestMatchers(POST, "/api/papers/{paperId}/match").access(access.require(OPENALEX_MANAGE, PAPER_READ, JOB_READ))
-                .requestMatchers(POST, "/api/imports", "/api/imports/{jobId}/confirm").access(access.require(PAPER_WRITE, JOB_READ))
+                .requestMatchers(POST, "/api/imports", "/api/imports/{jobId}/confirm").access(access.require(PAPER_WRITE, JOB_READ));
+    }
+
+    private void configureWorkspaceRoutes(AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry rules,
+                                          WorkspaceAccess access) {
+        rules
                 .requestMatchers(POST, "/api/causal/read-model/refresh").access(access.requireAny(SYSTEM_MANAGE, CAUSAL_EXTRACT))
                 .requestMatchers(POST, "/api/causal/extractions/**").access(access.require(CAUSAL_EXTRACT, PAPER_READ, CAUSAL_READ))
                 .requestMatchers(POST, "/api/causal/extractions").access(access.require(CAUSAL_EXTRACT, PAPER_READ, CAUSAL_READ))

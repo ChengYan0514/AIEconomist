@@ -3,8 +3,17 @@
 <mapper namespace="com.paperflow.adapters.persistence.OpenAlexMapper">
     <select id="sources" resultType="com.paperflow.openalex.Source">
         SELECT id AS source_id, COALESCE(display_name, id) AS name
-        FROM ${schema}.sources
-        <if test="q != ''">WHERE upper(id) = upper(#{q}) OR strpos(lower(display_name), lower(#{q})) > 0</if>
+        FROM
+        <choose>
+            <when test="q != ''">
+                (
+                    SELECT id, display_name FROM ${schema}.sources WHERE upper(id) = upper(#{q})
+                    UNION
+                    SELECT id, display_name FROM ${schema}.sources WHERE strpos(lower(display_name), lower(#{q})) > 0
+                ) matches
+            </when>
+            <otherwise>${schema}.sources</otherwise>
+        </choose>
         ORDER BY (upper(id) = upper(#{q})) DESC, display_name NULLS LAST, id LIMIT 25
     </select>
     <select id="snapshotWorks" resultType="com.paperflow.openalex.Work">

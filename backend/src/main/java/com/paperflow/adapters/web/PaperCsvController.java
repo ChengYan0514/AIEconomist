@@ -3,7 +3,12 @@ package com.paperflow.adapters.web;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
 import com.paperflow.paper.manage.PaperService;
-import com.paperflow.paper.model.Paper;
+import com.paperflow.paper.model.PaperCsvRow;
+import com.paperflow.vector.VectorSearchService;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import com.paperflow.paper.model.PaperFilter;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
@@ -27,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 
 @RestController
 public class PaperCsvController {
@@ -35,7 +41,14 @@ public class PaperCsvController {
     private final PaperService papers;
     private final AuditLog audit;
 
-    public PaperCsvController(PaperService papers, AuditLog audit) {
+    private final VectorSearchService vectors;
+    private final Semaphore exports;
+
+    public PaperCsvController(PaperService papers, AuditLog audit, VectorSearchService vectors,
+                              @Value("${paperflow.csv-export-concurrency}") int concurrency) {
+        if (concurrency < 1) throw new IllegalArgumentException("CSV 导出并发上限必须大于零");
+        this.vectors = vectors;
+        this.exports = new Semaphore(concurrency);
         this.papers = papers;
         this.audit = audit;
     }
@@ -47,17 +60,17 @@ public class PaperCsvController {
         PaperFilter filter;
         try {
             if (errors.hasErrors()) throw new BindException(errors);
-            filter = criteria.toFilter();
+            filter = criteria.toFilter(vectors.collection());
         } catch (BindException | IllegalArgumentException error) {
             recordFailure(actor, "INVALID_INPUT", error);
             throw error;
         }
-        return csvResponse().body(output -> stream(output, filter, actor));
+        return csvResponse().body(output -> exportWithPermit(output, filter, actor));
     }
 
     @RequestMapping(path = "/api/papers/export", method = RequestMethod.HEAD)
     ResponseEntity<Void> exportHeaders(@ModelAttribute PaperFilters criteria) {
-        criteria.toFilter();
+        criteria.toFilter(vectors.collection());
         return csvResponse().build();
     }
 
@@ -65,6 +78,28 @@ public class PaperCsvController {
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=paperflow-papers.csv")
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8));
     }
+
+    private void exportWithPermit(OutputStream output, PaperFilter filter, String actor) throws IOException {
+        if (!exports.tryAcquire()) {
+            var busy = new ExportBusy();
+            recordFailure(actor, "EXPORT_BUSY", busy);
+            throw busy;
+        }
+        try {
+            stream(output, filter, actor);
+        } finally {
+            exports.release();
+        }
+    }
+
+    @ExceptionHandler(ExportBusy.class)
+    ResponseEntity<ApiErrors.Error> busy(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, null);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).contentType(MediaType.APPLICATION_JSON)
+                .body(new ApiErrors.Error("EXPORT_BUSY", "CSV 导出正在处理，请稍后重试"));
+    }
+
+    private static final class ExportBusy extends RuntimeException {}
 
     private void stream(OutputStream output, PaperFilter filter, String actor) throws IOException {
         long rows;
@@ -97,16 +132,17 @@ public class PaperCsvController {
         var result = new LinkedHashMap<String, Object>();
         result.put("exportedRows", rows);
         result.put("searchApplied", filter.q() != null);
-        result.put("archived", filter.archived());
+        result.put("archived", filter.archived() == null ? "all" : filter.archived());
         if (filter.sourceId() != null) result.put("sourceId", filter.sourceId());
         if (filter.yearFrom() != null) result.put("yearFrom", filter.yearFrom());
         if (filter.yearTo() != null) result.put("yearTo", filter.yearTo());
         if (filter.status() != null) result.put("status", filter.status().name());
         if (filter.causalStatus() != null) result.put("causalStatus", filter.causalStatus().name());
+        if (filter.vectorStatus() != null) result.put("vectorStatus", filter.vectorStatus().name());
         return result;
     }
 
-    private void writeRow(CSVPrinter csv, Paper paper) {
+    private void writeRow(CSVPrinter csv, PaperCsvRow paper) {
         try {
             csv.printRecord(spreadsheet(paper.paperId()), spreadsheet(paper.sourceId()), paper.year(),
                     spreadsheet(paper.title()), spreadsheet(paper.authors()), spreadsheet(paper.doi()), paper.status().name());

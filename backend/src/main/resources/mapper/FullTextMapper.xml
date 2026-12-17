@@ -36,37 +36,69 @@
         SELECT <include refid="blockFields"/> FROM v2_content_block
         WHERE parse_id = CAST(#{parseId} AS uuid) AND sequence = #{sequence} AND block_type != 'discarded'
     </select>
+    <sql id="legacyBase">
+        SELECT block_id, block_seq, block_type, block_text, pdf_page, pdf_bbox, title_level
+        FROM block WHERE file_id = #{paperId} AND block_type != 'discarded'
+    </sql>
+    <sql id="legacyDirectory">
+        SELECT regexp_replace(tf.file_path, '/[^/]*$', '') || '/' AS path
+        FROM text_file tf WHERE tf.file_id = #{paperId} ORDER BY tf.file_type LIMIT 1
+    </sql>
+    <!-- The detail tables are keyed by block_id. Targeted lookups also preserve details
+         on historical rows whose block type differs from the detail table. -->
+    <sql id="legacyImageAndTable">
+        LEFT JOIN LATERAL (
+            SELECT image_path, image_caption, image_footnote
+            FROM block_image WHERE block_id = b.block_id LIMIT 1
+        ) bi ON true
+        LEFT JOIN LATERAL (
+            SELECT image_path, table_caption, table_footnote
+            FROM block_table WHERE block_id = b.block_id LIMIT 1
+        ) bt ON true
+    </sql>
     <sql id="legacyFields">
         SELECT b.block_seq AS sequence, b.block_type AS type,
-            COALESCE(NULLIF(b.block_text,''), bi.image_caption, bt.table_caption, bf.footnote_text,
-                (SELECT string_agg(r.reference_text, CHR(10) ORDER BY r.reference_seq)
-                 FROM block_reference r WHERE r.block_id = b.block_id)) AS text,
+            COALESCE(body.text, refs.text) AS text,
             COALESCE(b.pdf_page, 0) AS page,
             CASE WHEN a.path LIKE 'openalex/%' OR a.path LIKE 'paperflow/%' THEN a.path
-                 WHEN a.path IS NOT NULL THEN COALESCE(
-                    (SELECT regexp_replace(tf.file_path, '/[^/]*$', '') || '/'
-                     FROM text_file tf WHERE tf.file_id = b.file_id ORDER BY tf.file_type LIMIT 1), '') || a.path
+                 WHEN a.path IS NOT NULL THEN COALESCE(directory.path, '') || a.path
             END AS image_path,
             jsonb_strip_nulls(jsonb_build_object(
                 'bbox', b.pdf_bbox, 'titleLevel', b.title_level, 'imageCaption', bi.image_caption,
                 'imageFootnote', bi.image_footnote, 'tableCaption', bt.table_caption, 'tableFootnote', bt.table_footnote,
                 'equationFormat', be.format, 'footnoteLabel', bf.footnote_label, 'footnoteText', bf.footnote_text
             ))::text AS attributes
-        FROM block b
-        LEFT JOIN block_image bi ON bi.block_id = b.block_id
-        LEFT JOIN block_table bt ON bt.block_id = b.block_id
-        LEFT JOIN block_equation be ON be.block_id = b.block_id
-        LEFT JOIN block_footnote bf ON bf.block_id = b.block_id
+        FROM selected_blocks b
+        LEFT JOIN directory ON true
+        <include refid="legacyImageAndTable"/>
+        LEFT JOIN LATERAL (
+            SELECT image_path, format FROM block_equation WHERE block_id = b.block_id LIMIT 1
+        ) be ON true
+        LEFT JOIN LATERAL (
+            SELECT footnote_label, footnote_text FROM block_footnote WHERE block_id = b.block_id LIMIT 1
+        ) bf ON true
         CROSS JOIN LATERAL (SELECT COALESCE(bi.image_path, bt.image_path, be.image_path) AS path) a
-        WHERE b.file_id = #{paperId} AND b.block_type != 'discarded'
+        CROSS JOIN LATERAL (
+            SELECT COALESCE(NULLIF(b.block_text, ''), bi.image_caption, bt.table_caption, bf.footnote_text) AS text
+        ) body
+        LEFT JOIN LATERAL (
+            SELECT string_agg(r.reference_text, CHR(10) ORDER BY r.reference_seq) AS text
+            FROM block_reference r WHERE body.text IS NULL AND r.block_id = b.block_id
+        ) refs ON true
     </sql>
     <select id="legacyBlocks" resultType="com.paperflow.fulltext.ContentBlock">
-        <include refid="legacyFields"/> ORDER BY b.block_seq LIMIT #{size} OFFSET #{offset}
+        WITH selected_blocks AS MATERIALIZED (
+            <include refid="legacyBase"/> ORDER BY block_seq LIMIT #{size} OFFSET #{offset}
+        ), directory AS MATERIALIZED (<include refid="legacyDirectory"/>)
+        <include refid="legacyFields"/> ORDER BY b.block_seq
     </select>
     <select id="countLegacy" resultType="long">
         SELECT count(*) FROM block WHERE file_id = #{paperId} AND block_type != 'discarded'
     </select>
     <select id="legacyBlock" resultType="com.paperflow.fulltext.ContentBlock">
-        <include refid="legacyFields"/> AND b.block_seq = #{sequence}
+        WITH selected_blocks AS MATERIALIZED (
+            <include refid="legacyBase"/> AND block_seq = #{sequence}
+        ), directory AS MATERIALIZED (<include refid="legacyDirectory"/>)
+        <include refid="legacyFields"/>
     </select>
 </mapper>

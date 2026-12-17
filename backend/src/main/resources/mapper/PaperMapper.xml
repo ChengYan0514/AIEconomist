@@ -1,92 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.paperflow.adapters.persistence.PaperMapper">
-    <sql id="causalFields">
-        CASE
-            WHEN lr.status IN ('QUEUED', 'RUNNING', 'PUBLISHING') THEN 'EXTRACTING'
-            WHEN lr.status = 'PENDING_REVIEW' THEN 'PENDING_REVIEW'
-            WHEN COALESCE(cc.claim_count, 0) &gt; 0 THEN 'EXTRACTED'
-            WHEN lr.status = 'FAILED' THEN 'FAILED'
-            WHEN lr.status = 'SUCCEEDED' THEN 'EXTRACTED_NO_CAUSAL'
-            WHEN p.matched_work_id IS NULL OR btrim(p.matched_work_id) = '' OR p.status &lt;&gt; 'PUBLISHED' THEN 'PREREQUISITE_MISSING'
-            ELSE 'NOT_EXTRACTED'
-        END AS causal_status,
-        COALESCE(cc.claim_count, 0)::int AS causal_claim_count
-    </sql>
-    <sql id="causalJoins">
-        <choose>
-            <when test="claims == null">
-                LEFT JOIN LATERAL (
-                    SELECT count(*)::int AS claim_count
-                    FROM paper_claim_table pct
-                    WHERE p.matched_work_id IS NOT NULL AND pct.paper_id = p.matched_work_id
-                ) cc ON true
-            </when>
-            <otherwise>
-                LEFT JOIN (
-                    SELECT work_id, claim_count::int AS claim_count
-                    FROM unnest(
-                        #{claims.workIds, typeHandler=com.paperflow.adapters.persistence.PgVarcharArrayTypeHandler},
-                        #{claims.counts, typeHandler=com.paperflow.adapters.persistence.PgBigintArrayTypeHandler}
-                    ) AS u(work_id, claim_count)
-                ) cc ON p.matched_work_id IS NOT NULL AND cc.work_id = p.matched_work_id
-            </otherwise>
-        </choose>
-        LEFT JOIN LATERAL (
-            SELECT r.status
-            FROM v2_causal_run r
-            WHERE r.paper_id = p.paper_id
-            ORDER BY r.updated_at DESC
-            LIMIT 1
-        ) lr ON true
-    </sql>
-    <sql id="hasClaimsPredicate">
-        <choose>
-            <when test="claims == null">
-                EXISTS (SELECT 1 FROM paper_claim_table pct WHERE pct.paper_id = p.matched_work_id)
-            </when>
-            <otherwise>
-                p.matched_work_id = ANY(#{claims.workIds, typeHandler=com.paperflow.adapters.persistence.PgVarcharArrayTypeHandler})
-            </otherwise>
-        </choose>
-    </sql>
-    <sql id="noVectorStatus">
-        NULL::varchar AS vector_status, NULL::integer AS vector_chunk_count, NULL::timestamptz AS vectorized_at
-    </sql>
-    <sql id="vectorProjection">
-        <choose>
-            <when test="filter.vectorCollection != null">
-                vs.vector_status,
-                CASE WHEN vs.vector_status = 'INDEXED' THEN v.chunk_count END AS vector_chunk_count,
-                CASE WHEN vs.vector_status = 'INDEXED' THEN v.vectorized_at END AS vectorized_at
-            </when>
-            <otherwise><include refid="noVectorStatus"/></otherwise>
-        </choose>
-    </sql>
-    <sql id="readWithSource">
-        SELECT p.paper_id, p.legacy, p.source_id, os.display_name AS source_name, p.year,
-               p.title, p.authors, p.doi, p.url, p.provider, p.original_name,
-               p.original_path, p.original_type, p.original_size, p.revision,
-               p.version, p.archived, p.matched_work_id, p.latest_parse_id,
-               p.published_parse_id, p.status, <include refid="causalFields"/>, p.updated_at, <include refid="noVectorStatus"/>
-        FROM v2_paper_read p
-        LEFT JOIN ${schema}.sources os ON os.id = p.source_id
-        <include refid="causalJoins"/>
-    </sql>
-    <sql id="vectorFilterJoin">
-        <if test="filter.vectorCollection != null">
-            LEFT JOIN v2_paper_vector v USING (paper_id)
-            CROSS JOIN LATERAL (
-                SELECT <include refid="com.paperflow.adapters.persistence.VectorMapper.status">
-                    <property name="collectionParam" value="#{filter.vectorCollection}"/>
-                </include> AS vector_status
-            ) vs
-        </if>
-    </sql>
-    <sql id="filter">
-        WHERE p.archived = #{filter.archived}
-        <if test="filter.vectorStatus != null">
-            AND vs.vector_status = #{filter.vectorStatus}
+    <sql id="order">p.updated_at DESC NULLS LAST, p.paper_id</sql>
+    <sql id="candidateFilters">
+        WHERE true
+        <if test="filter.archived != null">
+            <choose>
+                <when test="filter.archived">AND p.archived_at IS NOT NULL</when>
+                <otherwise>AND p.archived_at IS NULL</otherwise>
+            </choose>
         </if>
         <if test="filter.q != null">
             AND (strpos(lower(p.title), lower(#{filter.q})) &gt; 0
@@ -95,97 +17,209 @@
               OR strpos(lower(p.doi), lower(#{filter.q})) &gt; 0)
         </if>
         <if test="filter.sourceId != null">AND p.source_id = #{filter.sourceId}</if>
-        <if test="filter.yearFrom != null">AND p.year &gt;= #{filter.yearFrom}</if>
-        <if test="filter.yearTo != null">AND p.year &lt;= #{filter.yearTo}</if>
-        <if test="filter.status != null">AND p.status = #{filter.status}</if>
-        <if test="filter.causalStatus != null">
+        <if test="filter.yearFrom != null">AND p.publication_year &gt;= #{filter.yearFrom}</if>
+        <if test="filter.yearTo != null">AND p.publication_year &lt;= #{filter.yearTo}</if>
+    </sql>
+    <sql id="paperStatuses">
+        SELECT p.*,
+            CASE
+                WHEN p.published_parse_id IS NOT NULL OR (p.revision = 0 AND p.legacy_status = 'PUBLISHED') THEN 'PUBLISHED'
+                WHEN p.latest_parse_id IS NOT NULL OR (p.revision = 0 AND p.legacy_status = 'READY') THEN 'READY'
+                WHEN f.paper_id IS NOT NULL OR (p.revision = 0 AND p.legacy_status = 'FAILED') THEN 'FAILED'
+                WHEN (p.revision = 0 AND p.legacy_status = 'UNSUPPORTED') OR p.original_type &lt;&gt; 'PDF' THEN 'UNSUPPORTED'
+                ELSE 'UNPROCESSED'
+            END AS status
+        FROM ${rows} p
+        LEFT JOIN (
+            SELECT DISTINCT i.paper_id, i.file_revision
+            FROM v2_job_item i
+            JOIN ${rows} candidate ON candidate.paper_id = i.paper_id AND candidate.revision = i.file_revision
+            WHERE i.kind IN ('PARSE', 'PUBLISH') AND i.state = 'FAILED'
+              AND candidate.latest_parse_id IS NULL AND candidate.published_parse_id IS NULL
+        ) f ON f.paper_id = p.paper_id AND f.file_revision = p.revision
+    </sql>
+    <sql id="causalStatus">
+        CASE
+            WHEN lr.status IN ('QUEUED', 'RUNNING', 'PUBLISHING') THEN 'EXTRACTING'
+            WHEN lr.status = 'PENDING_REVIEW' THEN 'PENDING_REVIEW'
+            WHEN cc.claim_count &gt; 0 THEN 'EXTRACTED'
+            WHEN lr.status = 'FAILED' THEN 'FAILED'
+            WHEN lr.status = 'SUCCEEDED' THEN 'EXTRACTED_NO_CAUSAL'
+            WHEN p.matched_work_id IS NULL OR btrim(p.matched_work_id) = '' OR p.status &lt;&gt; 'PUBLISHED' THEN 'PREREQUISITE_MISSING'
+            ELSE 'NOT_EXTRACTED'
+        END
+    </sql>
+    <sql id="causalJoins">
+        LEFT JOIN (
+            SELECT DISTINCT ON (r.paper_id) r.paper_id, r.status
+            FROM v2_causal_run r JOIN ${rows} candidate USING (paper_id)
+            ORDER BY r.paper_id, r.updated_at DESC
+        ) lr ON lr.paper_id = p.paper_id
+        LEFT JOIN (
             <choose>
-                <when test="filter.causalStatus.name() == 'EXTRACTING'">
-                    AND EXISTS (SELECT 1 FROM v2_causal_run r0 WHERE r0.paper_id = p.paper_id AND r0.status IN ('QUEUED', 'RUNNING', 'PUBLISHING'))
-                    AND (SELECT r.status FROM v2_causal_run r WHERE r.paper_id = p.paper_id ORDER BY r.updated_at DESC LIMIT 1)
-                        IN ('QUEUED', 'RUNNING', 'PUBLISHING')
+                <when test="claims == null">
+                    SELECT pct.paper_id AS work_id, count(*)::int AS claim_count
+                    FROM paper_claim_table pct
+                    JOIN (SELECT DISTINCT matched_work_id FROM ${rows}) works
+                      ON works.matched_work_id = pct.paper_id
+                    GROUP BY pct.paper_id
                 </when>
-                <when test="filter.causalStatus.name() == 'PENDING_REVIEW'">
-                    AND EXISTS (SELECT 1 FROM v2_causal_run r0 WHERE r0.paper_id = p.paper_id AND r0.status = 'PENDING_REVIEW')
-                    AND (SELECT r.status FROM v2_causal_run r WHERE r.paper_id = p.paper_id ORDER BY r.updated_at DESC LIMIT 1)
-                        = 'PENDING_REVIEW'
-                </when>
-                <when test="filter.causalStatus.name() == 'EXTRACTED'">
-                    AND p.matched_work_id IS NOT NULL
-                    AND <include refid="hasClaimsPredicate"/>
-                    AND COALESCE((SELECT r.status FROM v2_causal_run r WHERE r.paper_id = p.paper_id ORDER BY r.updated_at DESC LIMIT 1), '')
-                        NOT IN ('QUEUED', 'RUNNING', 'PUBLISHING', 'PENDING_REVIEW')
-                </when>
-                <when test="filter.causalStatus.name() == 'FAILED'">
-                    AND EXISTS (SELECT 1 FROM v2_causal_run r0 WHERE r0.paper_id = p.paper_id AND r0.status = 'FAILED')
-                    AND (SELECT r.status FROM v2_causal_run r WHERE r.paper_id = p.paper_id ORDER BY r.updated_at DESC LIMIT 1)
-                        = 'FAILED'
-                    AND NOT (p.matched_work_id IS NOT NULL AND <include refid="hasClaimsPredicate"/>)
-                </when>
-                <when test="filter.causalStatus.name() == 'EXTRACTED_NO_CAUSAL'">
-                    AND EXISTS (SELECT 1 FROM v2_causal_run r0 WHERE r0.paper_id = p.paper_id AND r0.status = 'SUCCEEDED')
-                    AND (SELECT r.status FROM v2_causal_run r WHERE r.paper_id = p.paper_id ORDER BY r.updated_at DESC LIMIT 1)
-                        = 'SUCCEEDED'
-                    AND NOT (p.matched_work_id IS NOT NULL AND <include refid="hasClaimsPredicate"/>)
-                </when>
-                <when test="filter.causalStatus.name() == 'PREREQUISITE_MISSING'">
-                    AND (p.matched_work_id IS NULL OR btrim(p.matched_work_id) = '' OR p.status &lt;&gt; 'PUBLISHED')
-                    AND NOT (p.matched_work_id IS NOT NULL AND <include refid="hasClaimsPredicate"/>)
-                    AND COALESCE((SELECT r.status FROM v2_causal_run r WHERE r.paper_id = p.paper_id ORDER BY r.updated_at DESC LIMIT 1), '')
-                        NOT IN ('QUEUED', 'RUNNING', 'PUBLISHING', 'PENDING_REVIEW', 'FAILED', 'SUCCEEDED')
-                </when>
-                <when test="filter.causalStatus.name() == 'NOT_EXTRACTED'">
-                    AND p.matched_work_id IS NOT NULL AND btrim(p.matched_work_id) &lt;&gt; '' AND p.status = 'PUBLISHED'
-                    AND NOT (<include refid="hasClaimsPredicate"/>)
-                    AND COALESCE((SELECT r.status FROM v2_causal_run r WHERE r.paper_id = p.paper_id ORDER BY r.updated_at DESC LIMIT 1), '')
-                        NOT IN ('QUEUED', 'RUNNING', 'PUBLISHING', 'PENDING_REVIEW', 'FAILED', 'SUCCEEDED')
-                </when>
+                <otherwise>
+                    SELECT work_id, claim_count::int AS claim_count
+                    FROM unnest(
+                        #{claims.workIds, typeHandler=com.paperflow.adapters.persistence.PgVarcharArrayTypeHandler},
+                        #{claims.counts, typeHandler=com.paperflow.adapters.persistence.PgBigintArrayTypeHandler}
+                    ) AS u(work_id, claim_count)
+                </otherwise>
             </choose>
+        ) cc ON cc.work_id = p.matched_work_id
+    </sql>
+    <sql id="candidates">
+        SELECT p.paper_id, p.source_id, p.publication_year AS year, p.title, p.authors, p.doi,
+               p.original_type, p.file_revision AS revision, (p.archived_at IS NOT NULL) AS archived,
+               p.matched_work_id, p.latest_parse_id, p.published_parse_id, p.legacy_status, p.updated_at
+        <if test="details">
+            , p.legacy, p.landing_url AS url, p.provider, p.original_name, p.original_path,
+              p.original_size, p.record_version AS version
+        </if>
+        FROM v2_paper p
+    </sql>
+    <sql id="vectorJoins">
+        LEFT JOIN v2_paper_vector v ON v.paper_id = p.paper_id
+        CROSS JOIN LATERAL (
+            SELECT <include refid="com.paperflow.adapters.persistence.VectorMapper.status">
+                <property name="collectionParam" value="#{filter.vectorCollection}"/>
+            </include> AS vector_status
+        ) vs
+    </sql>
+    <sql id="filterCtes">
+        WITH candidates AS NOT MATERIALIZED (
+            <include refid="candidates"/>
+            <include refid="candidateFilters"/>
+        )
+        <if test="needsStatus">
+            , paper_statuses AS (
+                <include refid="paperStatuses"><property name="rows" value="candidates"/></include>
+            )
         </if>
     </sql>
+    <sql id="filteredPapers">
+        FROM
+        <choose>
+            <when test="needsStatus">paper_statuses</when>
+            <otherwise>candidates</otherwise>
+        </choose> p
+        <if test="filter.vectorStatus != null"><include refid="vectorJoins"/></if>
+        <if test="filter.causalStatus != null">
+            <include refid="causalJoins"><property name="rows" value="paper_statuses"/></include>
+        </if>
+        <where>
+            <if test="filter.status != null">AND p.status = #{filter.status}</if>
+            <if test="filter.vectorStatus != null">AND vs.vector_status = #{filter.vectorStatus}</if>
+            <if test="filter.causalStatus != null">AND <include refid="causalStatus"/> = #{filter.causalStatus}</if>
+        </where>
+    </sql>
+    <sql id="paperProjection">
+        p.paper_id, p.legacy, p.source_id, os.display_name AS source_name, p.year,
+        p.title, p.authors, p.doi, p.url, p.provider, p.original_name,
+        p.original_path, p.original_type, p.original_size, p.revision, p.version, p.archived,
+        p.matched_work_id, p.latest_parse_id, p.published_parse_id, p.status, p.updated_at
+    </sql>
+    <sql id="causalProjection">
+        <include refid="causalStatus"/> AS causal_status, COALESCE(cc.claim_count, 0) AS causal_claim_count
+    </sql>
+    <sql id="noVectorStatus">
+        NULL::varchar AS vector_status, NULL::integer AS vector_chunk_count, NULL::timestamptz AS vectorized_at
+    </sql>
+    <sql id="details">
+        , paper_statuses AS (
+            <include refid="paperStatuses"><property name="rows" value="candidates"/></include>
+        )
+        SELECT <include refid="paperProjection"/>, <include refid="causalProjection"/>, <include refid="noVectorStatus"/>
+        FROM paper_statuses p
+        LEFT JOIN ${schema}.sources os ON os.id = p.source_id
+        <include refid="causalJoins"><property name="rows" value="paper_statuses"/></include>
+    </sql>
     <select id="getWithClaims" resultType="com.paperflow.paper.model.Paper">
-        <include refid="readWithSource"/> WHERE p.paper_id = #{id}
+        <bind name="details" value="true"/>
+        WITH candidates AS (<include refid="candidates"/> WHERE p.paper_id = #{id})
+        <include refid="details"/>
     </select>
     <select id="getManyWithClaims" resultType="com.paperflow.paper.model.Paper">
-        <include refid="readWithSource"/> WHERE p.paper_id IN
-        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        <bind name="details" value="true"/>
+        WITH candidates AS (
+            <include refid="candidates"/> WHERE p.paper_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        )
+        <include refid="details"/>
     </select>
     <select id="listWithClaims" resultType="com.paperflow.paper.model.Paper">
-        WITH page_rows AS (
-            SELECT p.paper_id, p.legacy, p.source_id, p.year, p.title, p.authors, p.doi, p.url, p.provider,
-                   p.original_name, p.original_path, p.original_type, p.original_size, p.revision,
-                   p.version, p.archived, p.matched_work_id, p.latest_parse_id, p.published_parse_id,
-                   p.status, p.updated_at, <include refid="vectorProjection"/>
-            FROM v2_paper_read p
-            <include refid="vectorFilterJoin"/>
-            <include refid="filter"/>
-            ORDER BY p.updated_at DESC NULLS LAST, p.paper_id
-            OFFSET #{offset} LIMIT #{size}
+        <bind name="details" value="true"/>
+        <bind name="needsStatus" value="filter.status != null or filter.causalStatus != null or filter.vectorStatus != null"/>
+        <include refid="filterCtes"/>
+        , page_rows AS (
+            SELECT p.*
+            <if test="filter.vectorStatus != null">, vs.vector_status, v.chunk_count, v.vectorized_at</if>
+            <if test="filter.causalStatus != null">, <include refid="causalProjection"/></if>
+            <include refid="filteredPapers"/>
+            ORDER BY <include refid="order"/> OFFSET #{offset} LIMIT #{size}
         )
-        SELECT p.paper_id, p.legacy, p.source_id, os.display_name AS source_name, p.year,
-               p.title, p.authors, p.doi, p.url, p.provider, p.original_name,
-               p.original_path, p.original_type, p.original_size, p.revision,
-               p.version, p.archived, p.matched_work_id, p.latest_parse_id,
-               p.published_parse_id, p.status, <include refid="causalFields"/>, p.updated_at, p.vector_status, p.vector_chunk_count, p.vectorized_at
-        FROM page_rows p
+        <if test="!needsStatus">
+            , page_statuses AS (
+                <include refid="paperStatuses"><property name="rows" value="page_rows"/></include>
+            )
+        </if>
+        , page_result AS (
+            SELECT * FROM <choose><when test="needsStatus">page_rows</when><otherwise>page_statuses</otherwise></choose>
+        )
+        SELECT <include refid="paperProjection"/>,
+            <choose>
+                <when test="filter.causalStatus != null">p.causal_status, p.causal_claim_count</when>
+                <otherwise><include refid="causalProjection"/></otherwise>
+            </choose>,
+            <choose>
+                <when test="filter.vectorCollection == null"><include refid="noVectorStatus"/></when>
+                <when test="filter.vectorStatus != null">
+                    p.vector_status,
+                    CASE WHEN p.vector_status = 'INDEXED' THEN p.chunk_count END AS vector_chunk_count,
+                    CASE WHEN p.vector_status = 'INDEXED' THEN p.vectorized_at END AS vectorized_at
+                </when>
+                <otherwise>
+                    vs.vector_status,
+                    CASE WHEN vs.vector_status = 'INDEXED' THEN v.chunk_count END AS vector_chunk_count,
+                    CASE WHEN vs.vector_status = 'INDEXED' THEN v.vectorized_at END AS vectorized_at
+                </otherwise>
+            </choose>
+        FROM page_result p
         LEFT JOIN ${schema}.sources os ON os.id = p.source_id
-        <include refid="causalJoins"/>
-        ORDER BY p.updated_at DESC NULLS LAST, p.paper_id
+        <if test="filter.causalStatus == null">
+            <include refid="causalJoins"><property name="rows" value="page_result"/></include>
+        </if>
+        <if test="filter.vectorStatus == null and filter.vectorCollection != null"><include refid="vectorJoins"/></if>
+        ORDER BY <include refid="order"/>
     </select>
-    <select id="selectExportWithClaims" resultType="com.paperflow.paper.model.Paper" fetchSize="500" resultSetType="FORWARD_ONLY">
-        SELECT p.paper_id, p.legacy, p.source_id, os.display_name AS source_name, p.year,
-               p.title, p.authors, p.doi, p.url, p.provider, p.original_name,
-               p.original_path, p.original_type, p.original_size, p.revision,
-               p.version, p.archived, p.matched_work_id, p.latest_parse_id,
-               p.published_parse_id, p.status, NULL::varchar AS causal_status, 0::int AS causal_claim_count, p.updated_at, <include refid="noVectorStatus"/>
-        FROM v2_paper_read p
-        LEFT JOIN ${schema}.sources os ON os.id = p.source_id
-        <include refid="vectorFilterJoin"/>
-        <include refid="filter"/>
-        ORDER BY p.updated_at DESC NULLS LAST, p.paper_id
+    <select id="selectExportWithClaims" resultType="com.paperflow.paper.model.PaperCsvRow" fetchSize="500" resultSetType="FORWARD_ONLY">
+        <bind name="details" value="false"/>
+        <bind name="needsStatus" value="true"/>
+        <include refid="filterCtes"/>
+        SELECT p.paper_id, p.source_id, p.year, p.title, p.authors, p.doi, p.status
+        <include refid="filteredPapers"/>
+        ORDER BY <include refid="order"/>
     </select>
     <select id="countWithClaims" resultType="long">
-        SELECT count(*) FROM v2_paper_read p <if test="filter.vectorStatus != null"><include refid="vectorFilterJoin"/></if> <include refid="filter"/>
+        <bind name="details" value="false"/>
+        <bind name="needsStatus" value="filter.status != null or filter.causalStatus != null or filter.vectorStatus != null"/>
+        <include refid="filterCtes"/>
+        SELECT count(*) <include refid="filteredPapers"/>
+    </select>
+    <select id="activeStatusCounts" resultType="com.paperflow.paper.manage.PaperStore$StatusCount">
+        WITH candidates AS (
+            SELECT paper_id, file_revision AS revision, legacy_status, published_parse_id, latest_parse_id, original_type
+            FROM v2_paper WHERE archived_at IS NULL
+        ), paper_statuses AS (
+            <include refid="paperStatuses"><property name="rows" value="candidates"/></include>
+        )
+        SELECT status, count(*) AS total FROM paper_statuses GROUP BY status
     </select>
     <select id="atSourceYear" resultType="com.paperflow.paper.manage.PaperStore$IdentityRow">
         SELECT paper_id, title, authors FROM v2_paper

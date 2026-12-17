@@ -20,6 +20,7 @@ import static com.paperflow.account.model.Permission.*;
 
 public final class WorkspaceAccess {
     public static final String CURRENT_ACCOUNT = "currentAccount";
+    private static final String CHECKED_ACCOUNT = WorkspaceAccess.class.getName() + ".checkedAccount";
     private static final AuthorizationDecision ALLOW = new AuthorizationDecision(true);
     private final Accounts accounts;
     private final AuditLog audit;
@@ -29,27 +30,34 @@ public final class WorkspaceAccess {
         this.audit = audit;
     }
 
-    public AccountAccess current(Authentication authentication) {
+    public AccountAccess current(Authentication authentication, HttpServletRequest request) {
         if (authentication == null || !(authentication.getPrincipal() instanceof SessionPrincipal principal)) {
             throw invalidSession();
+        }
+        if (request.getAttribute(CHECKED_ACCOUNT) instanceof CheckedAccount checked && checked.principal() == principal) {
+            return checked.account();
         }
         var access = accounts.access(principal.getUsername());
         if (access == null || !access.enabled() || access.credentialVersion() != principal.credentialVersion()) {
             throw invalidSession();
         }
+        request.setAttribute(CHECKED_ACCOUNT, new CheckedAccount(principal, access));
+        request.setAttribute(CURRENT_ACCOUNT, access);
         return access;
     }
 
+    private record CheckedAccount(SessionPrincipal principal, AccountAccess account) {}
+
     public AuthorizationManager<RequestAuthorizationContext> session() {
         return (authentication, context) -> {
-            load(authentication.get(), context.getRequest());
+            current(authentication.get(), context.getRequest());
             return ALLOW;
         };
     }
 
     public AuthorizationManager<RequestAuthorizationContext> require(Permission... permissions) {
         return (authentication, context) -> {
-            var access = load(authentication.get(), context.getRequest());
+            var access = current(authentication.get(), context.getRequest());
             for (Permission permission : permissions) require(access, permission);
             return ALLOW;
         };
@@ -57,7 +65,7 @@ public final class WorkspaceAccess {
 
     public AuthorizationManager<RequestAuthorizationContext> requireAny(Permission first, Permission... alternatives) {
         return (authentication, context) -> {
-            var access = load(authentication.get(), context.getRequest());
+            var access = current(authentication.get(), context.getRequest());
             for (Permission permission : alternatives) {
                 if (access.permissions().contains(permission)) return ALLOW;
             }
@@ -69,7 +77,7 @@ public final class WorkspaceAccess {
     public AuthorizationManager<RequestAuthorizationContext> requireAction(Permission permission, String action,
                                                                             String objectType, String objectId) {
         return (authentication, context) -> {
-            var access = load(authentication.get(), context.getRequest());
+            var access = current(authentication.get(), context.getRequest());
             if (access.permissions().contains(permission)) return ALLOW;
             if (objectId != null) throw denied(access, permission, action, objectType, objectId);
             String username = context.getVariables().get("username");
@@ -89,12 +97,6 @@ public final class WorkspaceAccess {
             case MATCH, METADATA -> OPENALEX_MANAGE;
         };
         if (!access.permissions().contains(permission)) throw denied(access, permission, action, "JOB", objectId);
-    }
-
-    private AccountAccess load(Authentication authentication, HttpServletRequest request) {
-        var access = current(authentication);
-        request.setAttribute(CURRENT_ACCOUNT, access);
-        return access;
     }
 
     private void require(AccountAccess access, Permission permission) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.adapters.files.FileStorage;
+import com.paperflow.account.model.AccountAccess;
 import com.paperflow.fulltext.ContentBlock;
 import com.paperflow.fulltext.FullTextService;
 import com.paperflow.paper.manage.PaperService;
@@ -32,14 +33,17 @@ public class FullTextController {
     }
 
     @GetMapping("/file")
-    ResponseEntity<FileSystemResource> original(@PathVariable String paperId) throws IOException {
+    ResponseEntity<FileSystemResource> original(@PathVariable String paperId,
+                                                @RequestAttribute(WorkspaceAccess.CURRENT_ACCOUNT) AccountAccess account)
+            throws IOException {
         var paper = papers.get(paperId);
         var file = files.original(paper);
         boolean pdf = "PDF".equals(paper.originalType());
         String name = paper.originalName() == null ? file.getFileName().toString() : paper.originalName();
         var disposition = (pdf ? ContentDisposition.inline() : ContentDisposition.attachment())
                 .filename(name.replaceAll("[\\r\\n]", ""), StandardCharsets.UTF_8).build();
-        return ResponseEntity.ok().headers(headers -> headers.setContentDisposition(disposition))
+        return FileResponse.headers(paper, account, "original", file, paper.usesLegacyFile())
+                .headers(headers -> headers.setContentDisposition(disposition))
                 .contentType(pdf ? MediaType.APPLICATION_PDF : MediaType.APPLICATION_OCTET_STREAM)
                 .body(new FileSystemResource(file));
     }
@@ -53,14 +57,18 @@ public class FullTextController {
     }
 
     @GetMapping("/blocks/{sequence}/asset")
-    ResponseEntity<FileSystemResource> asset(@PathVariable String paperId, @PathVariable int sequence) throws IOException {
-        var asset = text.asset(papers.get(paperId), sequence);
+    ResponseEntity<FileSystemResource> asset(@PathVariable String paperId, @PathVariable int sequence,
+                                             @RequestAttribute(WorkspaceAccess.CURRENT_ACCOUNT) AccountAccess account)
+            throws IOException {
+        var paper = papers.get(paperId);
+        var asset = text.asset(paper, sequence);
         var file = files.read(asset.path());
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         if (!name.matches(".*\\.(png|jpe?g|gif|webp)$")) throw new NoSuchFileException("unavailable");
         MediaType type = name.endsWith(".webp") ? MediaType.valueOf("image/webp") :
                 name.endsWith(".png") ? MediaType.IMAGE_PNG : name.endsWith(".gif") ? MediaType.IMAGE_GIF : MediaType.IMAGE_JPEG;
-        return ResponseEntity.ok().contentType(type).body(new FileSystemResource(file));
+        return FileResponse.headers(paper, account, "asset:" + sequence, file, asset.legacy())
+                .contentType(type).body(new FileSystemResource(file));
     }
 
     record BlockView(int sequence, String type, String text, int page, boolean hasAsset, JsonNode attributes) {}

@@ -55,7 +55,7 @@ public class AccountController {
     Session login(@RequestBody Login login, HttpServletRequest request, HttpServletResponse response) {
         var user = authentication.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(
                 Accounts.normalizeUsername(login.username()), login.password()));
-        var account = access.current(user);
+        var account = access.current(user, request);
         request.getSession();
         request.changeSessionId();
         var context = SecurityContextHolder.createEmptyContext();

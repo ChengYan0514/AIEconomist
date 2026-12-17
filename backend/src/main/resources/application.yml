@@ -6,7 +6,7 @@ spring:
     username: ${PAPERFLOW_DB_USER:paperflow}
     password: ${PAPERFLOW_DB_PASSWORD:}
     hikari:
-      maximum-pool-size: 8
+      maximum-pool-size: ${PAPERFLOW_DB_POOL_SIZE:8}
   flyway:
     table: v2_flyway_schema_history
     create-schemas: false
@@ -20,6 +20,9 @@ spring:
 server:
   address: ${PAPERFLOW_ADDRESS:127.0.0.1}
   port: ${PAPERFLOW_PORT:8095}
+  compression:
+    enabled: true
+    mime-types: application/json,application/problem+json,text/plain,text/html,text/csv,text/css,text/javascript,application/javascript,text/xml,application/xml
   servlet:
     session:
       timeout: 8h
@@ -43,6 +46,7 @@ paperflow:
   journal-cache-ttl: ${PAPERFLOW_JOURNAL_CACHE_TTL:PT15S}
   admin-username: ${PAPERFLOW_ADMIN_USERNAME:}
   admin-password: ${PAPERFLOW_ADMIN_PASSWORD:}
+  csv-export-concurrency: ${PAPERFLOW_CSV_EXPORT_CONCURRENCY:2}
   job-delay: ${PAPERFLOW_JOB_DELAY:1000}
   causal:
     enabled: ${PAPERFLOW_CAUSAL_ENABLED:false}
@@ -59,6 +63,7 @@ paperflow:
     db-name: ${CAUSAL_DB_NAME:}
     db-schema: ${CAUSAL_DB_SCHEMA:}
     db-user: ${CAUSAL_DB_USER:}
+    db-pool-size: ${CAUSAL_DB_POOL_SIZE:6}
     db-password: ${CAUSAL_DB_PASSWORD:}
   client:
     citations:

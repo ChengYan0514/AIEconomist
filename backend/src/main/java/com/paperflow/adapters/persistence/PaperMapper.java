@@ -2,6 +2,7 @@ package com.paperflow.adapters.persistence;
 
 import com.paperflow.paper.manage.PaperStore;
 import com.paperflow.paper.model.Paper;
+import com.paperflow.paper.model.PaperCsvRow;
 import com.paperflow.paper.model.PaperFilter;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.cursor.Cursor;
@@ -22,7 +23,7 @@ public interface PaperMapper extends PaperStore {
                                @Param("offset") long offset, @Param("size") int size,
                                @Param("claims") CausalClaimSnapshot claims);
 
-    Cursor<Paper> selectExportWithClaims(@Param("schema") String schema, @Param("filter") PaperFilter filter,
+    Cursor<PaperCsvRow> selectExportWithClaims(@Param("schema") String schema, @Param("filter") PaperFilter filter,
                                          @Param("claims") CausalClaimSnapshot claims);
 
     long countWithClaims(@Param("filter") PaperFilter filter, @Param("claims") CausalClaimSnapshot claims);
@@ -43,7 +44,7 @@ public interface PaperMapper extends PaperStore {
     }
 
     @Override
-    default long export(String schema, PaperFilter filter, Consumer<Paper> output) {
+    default long export(String schema, PaperFilter filter, Consumer<PaperCsvRow> output) {
         return exportWithClaims(schema, filter, null, output);
     }
 
@@ -53,10 +54,10 @@ public interface PaperMapper extends PaperStore {
     }
 
     default long exportWithClaims(String schema, PaperFilter filter, CausalClaimSnapshot claims,
-                                  Consumer<Paper> output) {
+                                  Consumer<PaperCsvRow> output) {
         try (var cursor = selectExportWithClaims(schema, filter, claims)) {
             long rows = 0;
-            for (Paper paper : cursor) {
+            for (PaperCsvRow paper : cursor) {
                 output.accept(paper);
                 rows++;
             }

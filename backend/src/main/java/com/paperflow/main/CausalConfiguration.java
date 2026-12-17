@@ -6,11 +6,13 @@ import com.paperflow.adapters.causal.StwCsvLoader;
 import com.paperflow.adapters.persistence.JdbcCausalBatchStore;
 import com.paperflow.adapters.persistence.JdbcCausalFactReader;
 import com.paperflow.adapters.persistence.JdbcCausalFactWriter;
+import com.paperflow.adapters.persistence.JdbcCausalOverview;
 import com.paperflow.adapters.persistence.JdbcCausalReadModelStore;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.causal.extraction.*;
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.causal.graph.CausalGraphService;
+import com.paperflow.causal.graph.CausalOverview;
 import com.paperflow.causal.graph.CausalReadModelRefresher;
 import com.paperflow.causal.graph.CausalReadModelStore;
 import com.paperflow.causal.graph.StwVocabulary;
@@ -41,14 +43,15 @@ class CausalConfiguration {
             DataSource primary, TransactionTemplate primaryTx, CausalProperties causal,
             @Value("${spring.datasource.url}") String mainUrl,
             @Value("${spring.datasource.username}") String mainUser,
-            @Value("${spring.datasource.password:}") String mainPass
+            @Value("${spring.datasource.password:}") String mainPass,
+            @Value("${paperflow.causal.db-pool-size}") int poolSize
     ) {
         if (!causal.hasSeparateDatasource()) return new CausalDatabase(primary, primaryTx, false);
         HikariConfig cfg = new HikariConfig();
         cfg.setJdbcUrl(resolveCausalUrl(causal, mainUrl));
         cfg.setUsername(causal.dbUser().isBlank() ? mainUser : causal.dbUser());
         cfg.setPassword(causal.dbPassword().isBlank() ? mainPass : causal.dbPassword());
-        cfg.setMaximumPoolSize(6);
+        cfg.setMaximumPoolSize(poolSize);
         cfg.setPoolName("causal-pool");
         var ds = new HikariDataSource(cfg);
         return new CausalDatabase(ds, new TransactionTemplate(new DataSourceTransactionManager(ds)), true);
@@ -57,6 +60,11 @@ class CausalConfiguration {
     @Bean
     CausalFactReader causalFactReader(CausalDatabase causalDb) {
         return new JdbcCausalFactReader(new JdbcTemplate(causalDb.dataSource()));
+    }
+
+    @Bean
+    CausalOverview causalOverview(JdbcTemplate jdbc, CausalFactReader facts, CausalProperties causal) {
+        return new JdbcCausalOverview(jdbc, facts, causal.hasSeparateDatasource());
     }
 
     @Bean

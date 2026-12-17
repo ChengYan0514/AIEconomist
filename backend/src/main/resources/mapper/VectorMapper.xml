@@ -73,13 +73,15 @@
         ORDER BY a.paper_id, b.sequence
     </select>
     <select id="legacyBlocks" resultType="com.paperflow.vector.model.VectorRows$BlockRow">
+        WITH selected_blocks AS MATERIALIZED (
+            SELECT file_id, block_id, block_seq, block_type, block_text FROM block
+            WHERE file_id = ANY(<include refid="idArray"/>)
+            AND block_type NOT IN ('discarded', 'reference', 'references', 'header', 'footer', 'page_number', 'page_footnote', 'footnote')
+        )
         SELECT b.file_id AS paper_id, b.block_seq AS sequence, b.block_type AS type,
             COALESCE(NULLIF(bi.image_caption, ''), NULLIF(bt.table_caption, ''), b.block_text) AS text
-        FROM block b
-        LEFT JOIN block_image bi USING (block_id)
-        LEFT JOIN block_table bt USING (block_id)
-        WHERE b.file_id = ANY(<include refid="idArray"/>)
-        AND b.block_type NOT IN ('discarded', 'reference', 'references', 'header', 'footer', 'page_number', 'page_footnote', 'footnote')
+        FROM selected_blocks b
+        <include refid="com.paperflow.adapters.persistence.FullTextMapper.legacyImageAndTable"/>
         ORDER BY b.file_id, b.block_seq
     </select>
     <sql id="keyFilter">

@@ -320,7 +320,7 @@ paths:
         - {name: yearTo, in: query, schema: {type: integer, minimum: 1000, maximum: 9999}}
         - {name: status, in: query, schema: {$ref: '#/components/schemas/PaperStatus'}}
         - {name: causalStatus, in: query, schema: {$ref: '#/components/schemas/CausalStatus'}}
-        - {name: archived, in: query, schema: {type: boolean, default: false}}
+        - {name: archived, in: query, schema: {$ref: '#/components/schemas/ArchiveFilter'}}
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/Size'}
         - {name: vectorStatus, in: query, schema: {$ref: '#/components/schemas/VectorStatus'}}
@@ -362,7 +362,8 @@ paths:
       - {name: yearTo, in: query, schema: {type: integer, minimum: 1000, maximum: 9999}}
       - {name: status, in: query, schema: {$ref: '#/components/schemas/PaperStatus'}}
       - {name: causalStatus, in: query, schema: {$ref: '#/components/schemas/CausalStatus'}}
-      - {name: archived, in: query, schema: {type: boolean, default: false}}
+      - {name: archived, in: query, schema: {$ref: '#/components/schemas/ArchiveFilter'}}
+      - {name: vectorStatus, in: query, schema: {$ref: '#/components/schemas/VectorStatus'}}
     get:
       operationId: exportPapers
       description: 需要 PAPER_CSV_EXPORT。服务器完成 CSV 写入和刷新后记录成功事件。已登录的无效请求和导出异常记录为失败，权限不足的请求记录为拒绝。
@@ -375,12 +376,32 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error', description: EXPORT_BUSY}
     head:
       operationId: getPaperExportHeaders
       description: 需要 PAPER_CSV_EXPORT。检查导出响应头。
       responses:
         '200': {description: CSV 响应头}
         '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /overview/summary:
+    get:
+      operationId: getOverviewSummary
+      description: 需要 PAPER_READ。因果区块仅对同时持有 CAUSAL_READ 的用户返回。不可用的区块可通过重新请求重试。近期任务由任务接口独立授权。
+      responses:
+        '200':
+          description: 论文、向量和已授权的因果统计
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OverviewSummary'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+    head:
+      operationId: getOverviewSummaryHeaders
+      description: 权限与 GET 相同。响应无正文。
+      responses:
+        '200': {description: 总览响应头}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /system-status:
@@ -575,14 +596,29 @@ paths:
     parameters: [{$ref: '#/components/parameters/PaperId'}]
     get:
       operationId: originalFile
+      description: 需要 PAPER_READ 和 CONTENT_READ。认证和授权通过后才处理条件请求。可验证的文件要求每次重新验证，历史文件禁止缓存。
+      parameters:
+        - {name: If-None-Match, in: header, schema: {type: string}}
+        - {name: Range, in: header, schema: {type: string}}
       responses:
         '200':
           description: PDF 在线预览，其余原件类型作为附件返回
+          headers:
+            Cache-Control: {schema: {type: string, enum: ['private, no-cache', 'no-store']}}
+            ETag: {schema: {type: string}}
           content:
             application/pdf:
               schema: {type: string, format: binary}
             application/octet-stream:
               schema: {type: string, format: binary}
+        '206': {description: 请求的字节范围}
+        '304':
+          description: 已授权请求的文件验证器仍有效
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-cache'}}
+            ETag: {schema: {type: string}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
     put:
       operationId: replaceOriginal
@@ -649,9 +685,16 @@ paths:
       - {name: sequence, in: path, required: true, schema: {type: integer, minimum: 0}}
     get:
       operationId: blockAsset
+      description: 需要 PAPER_READ 和 CONTENT_READ。认证和授权通过后才处理条件请求。可验证的文件要求每次重新验证，历史文件禁止缓存。
+      parameters:
+        - {name: If-None-Match, in: header, schema: {type: string}}
+        - {name: Range, in: header, schema: {type: string}}
       responses:
         '200':
           description: 当前全文块登记的图片
+          headers:
+            Cache-Control: {schema: {type: string, enum: ['private, no-cache', 'no-store']}}
+            ETag: {schema: {type: string}}
           content:
             image/png:
               schema: {type: string, format: binary}
@@ -662,6 +705,14 @@ paths:
             image/webp:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/Error'}
+        '206': {description: 请求的字节范围}
+        '304':
+          description: 已授权请求的文件验证器仍有效
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-cache'}}
+            ETag: {schema: {type: string}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
   /papers/{paperId}/match:
     parameters: [{$ref: '#/components/parameters/PaperId'}]
@@ -1249,6 +1300,61 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Job'}
   schemas:
+    ArchiveFilter:
+      description: false 查询未归档论文，true 查询已归档论文，all 查询两者。
+      oneOf:
+        - {type: boolean, default: false}
+        - {type: string, const: all}
+    OverviewSummary:
+      type: object
+      required: [papers, vector]
+      properties:
+        papers:
+          description: 未归档论文，按全文处理状态计数。
+          oneOf:
+            - $ref: '#/components/schemas/UnavailableOverviewSection'
+            - type: object
+              required: [available, data]
+              properties:
+                available: {const: true}
+                data: {type: object, additionalProperties: {type: integer, format: int64, minimum: 0}}
+        vector:
+          oneOf:
+            - $ref: '#/components/schemas/UnavailableOverviewSection'
+            - type: object
+              required: [available, data]
+              properties:
+                available: {const: true}
+                data:
+                  type: object
+                  required: [counts, collectionName, collectionChunkCount]
+                  properties:
+                    counts: {type: object, additionalProperties: {type: integer, format: int64, minimum: 0}}
+                    collectionName: {type: string}
+                    collectionChunkCount: {type: integer, format: int64, minimum: 0}
+        causal:
+          description: 仅在持有 CAUSAL_READ 时返回。统计范围与因果概况一致。
+          oneOf:
+            - $ref: '#/components/schemas/UnavailableOverviewSection'
+            - type: object
+              required: [available, data]
+              properties:
+                available: {const: true}
+                data:
+                  type: object
+                  required: [succeededPapers, unextractedPapers, failedPapers, activePapers, totalClaims]
+                  properties:
+                    succeededPapers: {type: integer, format: int64, minimum: 0}
+                    unextractedPapers: {type: integer, format: int64, minimum: 0}
+                    failedPapers: {type: integer, format: int64, minimum: 0}
+                    activePapers: {type: integer, format: int64, minimum: 0}
+                    totalClaims: {type: integer, format: int64, minimum: 0}
+    UnavailableOverviewSection:
+      type: object
+      required: [available, error]
+      properties:
+        available: {const: false}
+        error: {type: string, const: SECTION_UNAVAILABLE}
     UserRole:
       type: string
       pattern: '^(SYSTEM_ADMIN|DATA_MAINTAINER|READ_ONLY|RESEARCHER|CUSTOM_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'

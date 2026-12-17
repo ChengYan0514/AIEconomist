@@ -52,7 +52,7 @@ class CausalExtractionHttpTest {
     void estimatesExtractsPublishesIdempotentlyDownloadsArtifactsAndRetriesFailures() throws Exception {
         fixture.causalEngine().failOnceFor("W009");
         var req = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of("legacy-001")),
-                "ingestionMode", "STANDARDIZED");
+                "ingestionMode", "STANDARDIZED", "reviewPolicy", "AUTO_PUBLISH");
 
         mvc.perform(http.write(post("/api/causal/extractions/estimate"), admin, json.valueToTree(req)))
                 .andExpect(status().isOk())
@@ -78,6 +78,10 @@ class CausalExtractionHttpTest {
         assertThat(jdbc.queryForObject("SELECT revision FROM causal_dataset_revision WHERE id = 1", Long.class))
                 .isGreaterThanOrEqualTo(2L);
 
+        assertPublishedArtifacts(runId);
+    }
+
+    private void assertPublishedArtifacts(String runId) throws Exception {
         mvc.perform(get("/api/causal/papers/{workId}", "W009").session(admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.claims.length()").value(3));
@@ -101,7 +105,7 @@ class CausalExtractionHttpTest {
         String zeroPaper = seedV2PublishedPaper("W-ZERO", "Zero Claim Study");
         fixture.causalEngine().zeroClaimsFor("W-ZERO");
         var zeroReq = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of(zeroPaper)),
-                "ingestionMode", "STANDARDIZED");
+                "ingestionMode", "STANDARDIZED", "reviewPolicy", "AUTO_PUBLISH");
         String zeroBatch = http.body(mvc.perform(http.write(post("/api/causal/extractions"), admin, json.valueToTree(zeroReq)))
                 .andExpect(status().isAccepted()).andReturn()).path("batchId").asText();
         JsonNode zeroDetail = awaitBatchStatus(zeroBatch, "SUCCEEDED");
@@ -111,6 +115,11 @@ class CausalExtractionHttpTest {
         assertThat(exported).hasSize(2);
         assertThat(exported.get(0).path("titleLevel").asInt()).isEqualTo(2);
 
+        assertCancelsRun();
+        assertDuplicateRelationRejected();
+    }
+
+    private void assertCancelsRun() throws Exception {
         String cancelPaper = seedV2PublishedPaper("W-CANCEL", "Cancellable Study");
         fixture.causalEngine().holdFor("W-CANCEL");
         var cancelReq = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of(cancelPaper)),
@@ -122,6 +131,9 @@ class CausalExtractionHttpTest {
                 .andExpect(jsonPath("$.cancelled").value(true));
         awaitBatchStatus(cancelBatch, "CANCELLED");
 
+    }
+
+    private void assertDuplicateRelationRejected() throws Exception {
         String dupPaper = seedV2PublishedPaper("W-DUP", "Duplicate Relation Study");
         jdbc.update("""
                 INSERT INTO paper_claim_table (paper_id, claim_id, sign_of_impact, type_of_relationship,
@@ -130,7 +142,7 @@ class CausalExtractionHttpTest {
                        ('W-DUP', 17, 'negative', 'causal', 'dup2', 'minimum wage hike', 'teen employment', 'ev2', 'DID', false)
                 """);
         var dupReq = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of(dupPaper)),
-                "ingestionMode", "STANDARDIZED");
+                "ingestionMode", "STANDARDIZED", "reviewPolicy", "AUTO_PUBLISH");
         String dupBatch = http.body(mvc.perform(http.write(post("/api/causal/extractions"), admin, json.valueToTree(dupReq)))
                 .andExpect(status().isAccepted()).andReturn()).path("batchId").asText();
         JsonNode dupDetail = awaitBatchStatus(dupBatch, "FAILED");

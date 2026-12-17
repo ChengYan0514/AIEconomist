@@ -8,6 +8,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
@@ -18,6 +19,7 @@ public final class PaperService {
     private final PaperStore papers;
     private final OriginalStorage files;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate exportTransactions;
     private final String openalexSchema;
     private final AuditLog audit;
 
@@ -25,6 +27,8 @@ public final class PaperService {
         this.papers = papers;
         this.files = files;
         this.transactions = transactions;
+        this.exportTransactions = new TransactionTemplate(transactions.getTransactionManager());
+        this.exportTransactions.setReadOnly(true);
         this.openalexSchema = openalexSchema;
         this.audit = audit;
     }
@@ -52,8 +56,15 @@ public final class PaperService {
         return papers.count(filter);
     }
 
-    public long export(PaperFilter filter, Consumer<Paper> output) {
-        return transactions.execute(status -> papers.export(openalexSchema, filter, output));
+    public Map<PaperStatus, Long> statusCounts() {
+        var counts = new EnumMap<PaperStatus, Long>(PaperStatus.class);
+        for (var status : PaperStatus.values()) counts.put(status, 0L);
+        papers.activeStatusCounts().forEach(row -> counts.put(row.status(), row.total()));
+        return counts;
+    }
+
+    public long export(PaperFilter filter, Consumer<PaperCsvRow> output) {
+        return exportTransactions.execute(status -> papers.export(openalexSchema, filter, output));
     }
 
     public List<String> range(String sourceId, Integer yearFrom, Integer yearTo, int limit) {

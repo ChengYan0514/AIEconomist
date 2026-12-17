@@ -4,7 +4,7 @@ import com.paperflow.vector.model.VectorStatus;
 
 public record PaperFilter(
         String q, String sourceId, Integer yearFrom, Integer yearTo, PaperStatus status,
-        CausalStatus causalStatus, boolean archived, VectorStatus vectorStatus, String vectorCollection
+        CausalStatus causalStatus, Boolean archived, VectorStatus vectorStatus, String vectorCollection
 ) {
     public PaperFilter(String q, String sourceId, Integer yearFrom, Integer yearTo, PaperStatus status, boolean archived) {
         this(q, sourceId, yearFrom, yearTo, status, null, archived);
