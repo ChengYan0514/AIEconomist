@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -39,15 +40,6 @@ public final class PaperService {
         return paper;
     }
 
-    public Map<String, Paper> getMany(List<String> ids) {
-        Map<String, Paper> result = new HashMap<>();
-        for (int start = 0; start < ids.size(); start += 500) {
-            papers.getMany(openalexSchema, ids.subList(start, Math.min(start + 500, ids.size())))
-                    .forEach(paper -> result.put(paper.paperId(), paper));
-        }
-        return result;
-    }
-
     public List<Paper> list(PaperFilter filter, long offset, int limit) {
         return papers.list(openalexSchema, filter, offset, limit);
     }
@@ -67,8 +59,28 @@ public final class PaperService {
         return exportTransactions.execute(status -> papers.export(openalexSchema, filter, output));
     }
 
-    public List<String> range(String sourceId, Integer yearFrom, Integer yearTo, int limit) {
-        return papers.range(sourceId, yearFrom, yearTo, limit);
+    public List<PaperJobTarget> jobTargets(List<String> ids, String sourceId, Integer from, Integer to, int limit, String kind) {
+        return papers.jobTargets(ids.toArray(String[]::new), sourceId, from, to, limit, kind);
+    }
+
+    public Map<PaperMetadata, String> duplicates(List<PaperMetadata> input) {
+        if (input.isEmpty()) return Map.of();
+        var ranges = input.stream().map(row -> new PaperStore.SourceYear(row.sourceId(), row.year())).distinct().toList();
+        var ids = input.stream().distinct().collect(java.util.stream.Collectors.toMap(row -> row, PaperMetadata::paperId));
+        var byIdentity = new HashMap<String, String>();
+        var registered = new HashSet<String>();
+        for (var row : papers.identities(ranges, ids.values().stream().distinct().toArray(String[]::new))) {
+            registered.add(row.paperId());
+            if (row.year() != null) byIdentity.putIfAbsent(
+                    PaperMetadata.identity(row.sourceId(), row.year(), row.title(), row.authors()), row.paperId());
+        }
+        var duplicates = new HashMap<PaperMetadata, String>();
+        ids.forEach((row, id) -> {
+            String existing = registered.contains(id) ? id : byIdentity.get(
+                    PaperMetadata.identity(row.sourceId(), row.year(), row.title(), row.authors()));
+            if (existing != null) duplicates.put(row, existing);
+        });
+        return duplicates;
     }
 
     public void validateSource(String sourceId) {

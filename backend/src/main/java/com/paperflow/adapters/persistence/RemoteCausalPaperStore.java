@@ -2,6 +2,7 @@ package com.paperflow.adapters.persistence;
 
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.paper.manage.PaperStore;
+import com.paperflow.paper.manage.PaperJobTarget;
 import com.paperflow.paper.model.Paper;
 import com.paperflow.paper.model.PaperCsvRow;
 import com.paperflow.paper.model.PaperFilter;
@@ -58,7 +59,13 @@ public final class RemoteCausalPaperStore implements PaperStore {
     @Override public List<StatusCount> activeStatusCounts() { return mapper.activeStatusCounts(); }
 
     @Override public List<IdentityRow> atSourceYear(String sourceId, int year) { return mapper.atSourceYear(sourceId, year); }
-    @Override public List<String> range(String sourceId, Integer yearFrom, Integer yearTo, int limit) { return mapper.range(sourceId, yearFrom, yearTo, limit); }
+    @Override
+    public List<PaperJobTarget> jobTargets(String[] ids, String sourceId, Integer yearFrom, Integer yearTo, int limit, String kind) {
+        return mapper.jobTargets(ids, sourceId, yearFrom, yearTo, limit, kind);
+    }
+
+    @Override
+    public List<BatchIdentity> identities(List<SourceYear> ranges, String[] ids) { return mapper.identities(ranges, ids); }
     @Override public boolean sourceExists(String schema, String sourceId) { return mapper.sourceExists(schema, sourceId); }
     @Override public int add(String id, PaperMetadata data, StoredOriginal file) { return mapper.add(id, data, file); }
     @Override public int lock(String id) { return mapper.lock(id); }

@@ -107,10 +107,15 @@
         job_id, kind, sequence, target, paper_id, file_revision, record_version,
         input::text AS input, state, message, result::text AS result
     </sql>
-    <select id="claim" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
+    <select id="claim" resultType="com.paperflow.job.ClaimedJob" affectData="true" flushCache="true">
         WITH chosen AS (
-            SELECT i.job_id, i.sequence FROM v2_job_item i JOIN v2_job j USING (job_id)
-            WHERE i.state = 'QUEUED' AND i.kind = #{kind}
+            SELECT i.job_id, i.sequence, j.username, j.created_at FROM v2_job_item i JOIN v2_job j USING (job_id)
+            WHERE i.state = 'QUEUED'
+            <choose>
+                <when test="kind == 'VECTORIZE'">AND i.kind = 'VECTORIZE'</when>
+                <when test="kind == 'VECTOR_SYNC'">AND i.kind = 'VECTOR_SYNC'</when>
+                <otherwise>AND false</otherwise>
+            </choose>
             ORDER BY j.created_at, i.sequence, i.job_id LIMIT #{limit} FOR UPDATE OF i SKIP LOCKED
         ), claimed AS (
             UPDATE v2_job_item i SET state = 'RUNNING', claim_until = clock_timestamp() + interval '180 seconds',
@@ -118,8 +123,8 @@
                     'pendingPrefix', i.paper_id || ':v3:' || left(gen_random_uuid()::text, 8) || ':',
                     'collectionName', CAST(#{collection} AS text)) ELSE i.result END
             FROM chosen c WHERE i.job_id = c.job_id AND i.sequence = c.sequence
-            RETURNING i.*
-        ) SELECT <include refid="itemFields"/> FROM claimed
+            RETURNING i.*, c.username, c.created_at
+        ) SELECT <include refid="itemFields"/>, username FROM claimed ORDER BY created_at, sequence, job_id
     </select>
     <select id="expire" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
         UPDATE v2_job_item SET state = 'FAILED', claim_until = NULL, finished_at = now(), message = '任务执行中断，可重试'
@@ -140,20 +145,15 @@
         WHERE i.state = 'RUNNING' AND i.claim_until &gt; clock_timestamp()
         ORDER BY i.job_id, i.sequence FOR UPDATE OF i
     </select>
-    <update id="extendClaims">
-        UPDATE v2_job_item i SET claim_until = clock_timestamp() + interval '180 seconds'
-        FROM <include refid="jobKeys"/>
-        WHERE i.job_id = x."jobId" AND i.sequence = x.sequence
-            AND i.state = 'RUNNING' AND i.claim_until &gt; clock_timestamp()
-    </update>
     <update id="finish">
         UPDATE v2_job_item i SET state = x.state, claim_until = NULL, finished_at = now(),
             message = x.message, result = CASE WHEN i.kind = 'VECTOR_SYNC' AND x.state = 'FAILED'
                 THEN COALESCE(i.result, '{}'::jsonb) || x.result ELSE x.result END
         FROM <include refid="batchRows"/> AS x("jobId" uuid, sequence integer, state text, message text, result jsonb)
         WHERE i.job_id = x."jobId" AND i.sequence = x.sequence AND i.state = 'RUNNING'
+          AND i.claim_until &gt; clock_timestamp()
     </update>
-    <insert id="auditFinished">
+    <select id="auditFinished" resultType="com.paperflow.job.JobItemKey" affectData="true" flushCache="true">
         WITH events AS (
             SELECT j.username, i.kind, i.job_id, i.sequence, i.paper_id, i.file_revision, x.state,
                    CASE WHEN x.state = 'FAILED' THEN 'FAILED' ELSE 'SUCCEEDED' END AS outcome,
@@ -162,7 +162,8 @@
             FROM <include refid="batchRows"/> AS x("jobId" uuid, sequence integer, state text, result jsonb)
             JOIN v2_job_item i ON i.job_id = x."jobId" AND i.sequence = x.sequence
             JOIN v2_job j ON j.job_id = i.job_id
-        )
+            WHERE i.state = x.state
+        ), audited AS (
         INSERT INTO v2_audit_event (actor, action, object_type, object_id, outcome, summary)
         SELECT username, 'JOB_EXECUTE', 'JOB', job_id::text, outcome,
                summary || jsonb_strip_nulls(jsonb_build_object('jobKind', kind,
@@ -172,7 +173,16 @@
         SELECT username, 'PAPER_VECTORIZE', 'PAPER', paper_id, outcome,
                summary || jsonb_build_object('jobId', job_id)
         FROM events WHERE kind = 'VECTORIZE' AND state != 'SKIPPED'
-    </insert>
+        RETURNING action, object_id, summary
+        )
+        SELECT e.job_id, e.sequence FROM events e JOIN audited a
+          ON COALESCE(a.summary->>'jobId', a.object_id)::uuid = e.job_id
+         AND (a.summary->>'itemSequence')::int = e.sequence
+        GROUP BY e.job_id, e.sequence, e.kind, e.state
+        HAVING count(*) FILTER (WHERE a.action = 'JOB_EXECUTE') = 1
+           AND count(*) FILTER (WHERE a.action = 'PAPER_VECTORIZE') =
+               CASE WHEN e.kind = 'VECTORIZE' AND e.state != 'SKIPPED' THEN 1 ELSE 0 END
+    </select>
     <select id="activeSync" resultType="java.util.UUID">
         SELECT job_id FROM v2_job_item WHERE kind = 'VECTOR_SYNC' AND paper_id = #{key}
             AND state IN ('QUEUED', 'RUNNING') AND kind != 'ORIGINAL_IMPORT'

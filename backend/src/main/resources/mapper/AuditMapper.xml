@@ -28,7 +28,7 @@
             <if test="filter.outcome != null">AND outcome = #{filter.outcome}</if>
         </where>
     </sql>
-    <insert id="record">
+    <insert id="insertEvent">
         INSERT INTO v2_audit_event (actor, action, object_type, object_id, outcome, summary)
         VALUES (#{actor}, #{action}, #{objectType}, #{objectId}, #{outcome},
                 CAST(#{summary, javaType=java.util.Map, typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb))

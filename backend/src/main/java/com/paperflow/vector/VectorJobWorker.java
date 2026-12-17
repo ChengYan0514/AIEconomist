@@ -2,6 +2,8 @@ package com.paperflow.vector;
 
 import com.paperflow.job.JobItem;
 import com.paperflow.job.JobKind;
+import com.paperflow.job.ClaimedJob;
+import com.paperflow.job.JobStore;
 import com.paperflow.job.JobJson;
 import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.vector.model.VectorException;
@@ -11,6 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.time.OffsetDateTime;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -19,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 public final class VectorJobWorker implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(VectorJobWorker.class);
     private final VectorStore store;
+    private final JobStore jobs;
     private final JobJson json;
     private final TransactionTemplate transactions;
     private final VectorOptions options;
@@ -27,12 +32,16 @@ public final class VectorJobWorker implements AutoCloseable {
     private final VectorSyncService sync;
     private final VectorCleanup cleanup;
     private final VectorCommit commit;
-    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(3);
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
+    private final java.util.concurrent.ExecutorService workers = Executors.newFixedThreadPool(2);
+    private final ArrayBlockingQueue<Boolean> vectorize = new ArrayBlockingQueue<>(1);
+    private final ArrayBlockingQueue<Boolean> reconcile = new ArrayBlockingQueue<>(1);
 
-    public VectorJobWorker(VectorStore store, JobJson json, TransactionTemplate transactions,
+    public VectorJobWorker(VectorStore store, JobStore jobs, JobJson json, TransactionTemplate transactions,
                            VectorOptions options, ServiceSettingsService settings, VectorPipeline pipeline,
                            VectorSyncService sync, VectorCleanup cleanup) {
         this.store = store;
+        this.jobs = jobs;
         this.json = json;
         this.transactions = transactions;
         this.options = options;
@@ -44,22 +53,54 @@ public final class VectorJobWorker implements AutoCloseable {
     }
 
     public void start(long delay) {
-        scheduler.scheduleWithFixedDelay(() -> safe(() -> tick(false)), 0, delay, TimeUnit.MILLISECONDS);
-        scheduler.scheduleWithFixedDelay(() -> safe(() -> tick(true)), 0, delay, TimeUnit.MILLISECONDS);
+        workers.execute(() -> listen(false, vectorize));
+        workers.execute(() -> listen(true, reconcile));
+        scheduler.scheduleWithFixedDelay(() -> {
+            request(JobKind.VECTORIZE);
+            request(JobKind.VECTOR_SYNC);
+        }, 0, delay, TimeUnit.MILLISECONDS);
         scheduler.scheduleWithFixedDelay(() -> {
             safe(this::expire);
             safe(cleanup::request);
         }, 0, 60, TimeUnit.SECONDS);
     }
 
-    private void tick(boolean reconcile) {
+    public void request(JobKind kind) {
+        if (kind == JobKind.VECTORIZE) vectorize.offer(Boolean.TRUE);
+        if (kind == JobKind.VECTOR_SYNC) reconcile.offer(Boolean.TRUE);
+    }
+
+    private void listen(boolean sync, ArrayBlockingQueue<Boolean> queue) {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                queue.take();
+                safe(() -> {
+                    while (!Thread.currentThread().isInterrupted() && tick(sync)) {
+                        // A full claim may have left more work in the queue.
+                    }
+                });
+            }
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private boolean tick(boolean reconcile) {
         var config = settings.current().vector();
-        if (!config.enabled()) return;
-        var batch = transactions.execute(status -> store.claim(reconcile ? "VECTOR_SYNC" : "VECTORIZE",
-                reconcile ? 1 : options.claimBatchSize(), options.collection()));
-        if (batch == null || batch.isEmpty()) return;
-        String[] keys = VectorCommit.keys(json, batch);
-        var heartbeat = scheduler.scheduleAtFixedRate(() -> safe(() -> store.extendClaims(keys)), 45, 45, TimeUnit.SECONDS);
+        if (!config.enabled()) return false;
+        int limit = reconcile ? 1 : options.claimBatchSize();
+        var claimed = transactions.execute(status -> store.claim(reconcile ? "VECTOR_SYNC" : "VECTORIZE", limit, options.collection()));
+        if (claimed == null || claimed.isEmpty()) return false;
+        var batch = claimed.stream().map(ClaimedJob::item).toList();
+        execute(reconcile, batch, config);
+        return batch.size() == limit;
+    }
+
+    private void execute(boolean reconcile, List<JobItem> batch, com.paperflow.settings.ServiceSettings.VectorConfig config) {
+        var deadline = OffsetDateTime.now().plusHours(1).plus(options.timeout());
+        var heartbeat = scheduler.scheduleAtFixedRate(() -> safe(() -> {
+            for (var item : batch) jobs.renew(item.jobId(), item.sequence(), 180, deadline);
+        }), 45, 45, TimeUnit.SECONDS);
         try {
             if (reconcile) {
                 var item = batch.get(0);
@@ -94,8 +135,8 @@ public final class VectorJobWorker implements AutoCloseable {
     private void expire() {
         var expired = transactions.execute(status -> {
             var items = store.expire();
-            if (!items.isEmpty()) store.auditFinished(VectorCommit.rows(json, items.stream()
-                    .map(item -> VectorCommit.failed(item, "CLAIM_EXPIRED", item.message())).toList()));
+            if (!items.isEmpty()) commit.audit(items.stream()
+                    .map(item -> VectorCommit.failed(item, "CLAIM_EXPIRED", item.message())).toList());
             return items;
         });
         if (expired != null) recover(expired.stream().filter(item -> item.kind() == JobKind.VECTORIZE).toList());
@@ -119,5 +160,9 @@ public final class VectorJobWorker implements AutoCloseable {
         }
     }
 
-    @Override public void close() { scheduler.shutdownNow(); }
+    @Override
+    public void close() {
+        workers.shutdownNow();
+        scheduler.shutdownNow();
+    }
 }

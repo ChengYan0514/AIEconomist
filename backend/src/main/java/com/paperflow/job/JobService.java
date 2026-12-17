@@ -1,7 +1,9 @@
 package com.paperflow.job;
 
+import com.paperflow.original.ImportRow;
 import com.paperflow.paper.manage.PaperService;
-import com.paperflow.paper.model.Paper;
+import com.paperflow.paper.manage.PaperJobTarget;
+import com.paperflow.paper.model.PaperNotFound;
 import com.paperflow.paper.model.PaperStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -9,6 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 public final class JobService {
     public static final int MAX_TARGETS = 10000;
@@ -17,13 +21,16 @@ public final class JobService {
     private final JobJson json;
     private final TransactionTemplate transactions;
     private final JobAudit audit;
+    private final JobNotifications notifications;
 
-    public JobService(JobStore jobs, PaperService papers, JobJson json, TransactionTemplate transactions, JobAudit audit) {
+    public JobService(JobStore jobs, PaperService papers, JobJson json, TransactionTemplate transactions, JobAudit audit,
+                      JobNotifications notifications) {
         this.jobs = jobs;
         this.papers = papers;
         this.json = json;
         this.transactions = transactions;
         this.audit = audit;
+        this.notifications = notifications;
     }
 
     public JobSummary start(JobRequest request, String username) {
@@ -49,14 +56,21 @@ public final class JobService {
         });
     }
 
-    public JobSummary confirm(UUID id, String username) {
+    public JobSummary confirm(UUID id, String username, Function<List<JobItem>, Map<Integer, String>> duplicates) {
         return transactions.execute(status -> {
             JobSummary job = get(id);
             if (job.kind() != JobKind.ORIGINAL_IMPORT) throw new JobConflict("此任务无需确认");
             if (job.confirmedAt() != null) return job;
             if (job.ready() == 0) throw new JobConflict("没有通过预检的记录");
             if (jobs.confirm(id) != 1) return get(id);
-            jobs.queueReady(id);
+            var ready = jobs.items(id, "READY", 3000, 0);
+            var existing = duplicates.apply(ready);
+            if (!existing.isEmpty() && jobs.markReadyDuplicates(id, ImportRow.CONFIRMED_DUPLICATE, existing) != existing.size()) {
+                throw new JobConflict("预检结果已变化");
+            }
+            if (jobs.queueReady(id) != ready.size()) {
+                throw new JobConflict("预检结果已变化");
+            }
             return submitted(username, "JOB_SUBMIT", id, List.of());
         });
     }
@@ -79,7 +93,12 @@ public final class JobService {
         JobSummary job = get(id);
         audit.submitted(actor, action, job);
         inputs.forEach(item -> audit.checked(actor, item));
+        if (job.queued() > 0) notifications.afterCommit(job.kind());
         return job;
+    }
+
+    public String archiveStatus(UUID archive) {
+        return jobs.archiveStatus(archive);
     }
 
     public JobSummary get(UUID id) {
@@ -117,20 +136,27 @@ public final class JobService {
             return List.of(new JobItem(id, request.kind(), 1, request.sourceId(), null, null, null,
                     json.write(request), "QUEUED", null, null));
         }
-        List<String> ids = request.sourceId() == null ? request.paperIds() :
-                papers.range(request.sourceId(), request.yearFrom(), request.yearTo(), MAX_TARGETS + 1);
-        if (ids.size() > MAX_TARGETS) throw new JobConflict("每次最多处理 10000 篇，请缩小范围");
+        var ids = request.paperIds();
+        if (ids.size() > MAX_TARGETS) throw tooManyTargets();
+        var targets = papers.jobTargets(ids, request.sourceId(), request.yearFrom(), request.yearTo(),
+                MAX_TARGETS + 1, request.kind().name());
+        if (targets.size() > MAX_TARGETS) throw tooManyTargets();
+        if (ids.isEmpty()) ids = targets.stream().map(PaperJobTarget::paperId).toList();
+        var byId = targets.stream().collect(Collectors.toMap(PaperJobTarget::paperId, target -> target));
         var result = new ArrayList<JobItem>(ids.size());
-        Map<String, Paper> rows = papers.getMany(ids);
         for (String paperId : ids) {
-            Paper paper = rows.get(paperId);
-            if (paper == null) throw new com.paperflow.paper.model.PaperNotFound();
+            var paper = byId.get(paperId);
+            if (paper == null) throw new PaperNotFound();
             result.add(paperItem(id, request.kind(), result.size() + 1, paper, request.force()));
         }
         return result;
     }
 
-    private JobItem paperItem(UUID id, JobKind kind, int sequence, Paper paper, boolean force) {
+    private JobConflict tooManyTargets() {
+        return new JobConflict("每次最多处理 10000 篇，请缩小范围");
+    }
+
+    private JobItem paperItem(UUID id, JobKind kind, int sequence, PaperJobTarget paper, boolean force) {
         String skip = kind == JobKind.VECTORIZE ? null : skipped(kind, paper);
         String input = kind == JobKind.PUBLISH && paper.latestParseId() != null
                 ? json.write(Map.of("parseId", paper.latestParseId())) : "{}";
@@ -139,7 +165,7 @@ public final class JobService {
                 paper.revision(), paper.version(), input, skip == null ? "QUEUED" : "SKIPPED", skip, null);
     }
 
-    private String skipped(JobKind kind, Paper paper) {
+    private String skipped(JobKind kind, PaperJobTarget paper) {
         if (paper.archived()) return "论文已归档";
         if (kind == JobKind.PARSE && !"PDF".equals(paper.originalType())) return "当前原件格式暂不支持解析";
         if (kind == JobKind.MATCH && paper.matchedWorkId() != null) return "已有关联";

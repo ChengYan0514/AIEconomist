@@ -21,6 +21,13 @@ import com.paperflow.job.JobJson;
 import com.paperflow.job.JobService;
 import com.paperflow.job.JobStore;
 import com.paperflow.job.JobWorker;
+import com.paperflow.job.JobRunner;
+import com.paperflow.job.JobNotifications;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.event.EventListener;
 import com.paperflow.openalex.OpenAlexService;
 import com.paperflow.openalex.OpenAlexStore;
 import com.paperflow.original.OriginalArchive;
@@ -31,7 +38,6 @@ import com.paperflow.paper.manage.PaperService;
 import com.paperflow.paper.manage.PaperStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Configuration(proxyBeanMethods = false)
@@ -58,8 +64,9 @@ class WorkspaceConfiguration {
 
     @Bean
     OpenAlexService openAlexService(OpenAlexStore store, PaperService papers,
-                                   TransactionTemplate transactions, WorkspaceProperties config, AuditLog audit) {
-        return new OpenAlexService(store, papers, transactions, config.openalexSchema(), audit);
+                                   TransactionTemplate transactions, WorkspaceProperties config, AuditLog audit,
+                                   @Value("${spring.datasource.hikari.maximum-pool-size:8}") int poolSize) {
+        return new OpenAlexService(store, papers, transactions, config.openalexSchema(), audit, poolSize);
     }
 
     @Bean
@@ -99,8 +106,14 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    JobService jobService(JobStore jobs, PaperService papers, JobJson json, TransactionTemplate transactions, JobAudit audit) {
-        return new JobService(jobs, papers, json, transactions, audit);
+    JobNotifications jobNotifications(ApplicationEventPublisher events) {
+        return new JobNotifications(events);
+    }
+
+    @Bean
+    JobService jobService(JobStore jobs, PaperService papers, JobJson json, TransactionTemplate transactions,
+                          JobAudit audit, JobNotifications notifications) {
+        return new JobService(jobs, papers, json, transactions, audit, notifications);
     }
 
     @Bean
@@ -109,21 +122,33 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    JobSchedule jobSchedule(JobStore jobs, JobJson json, OriginalImports originals, FullTextService text,
-                            OpenAlexService openAlex, TransactionTemplate transactions, WorkspaceProperties config, JobAudit audit) {
-        return new JobSchedule(new JobWorker(jobs, json, originals, text, openAlex, transactions, config.mineruTimeout(), audit));
+    JobWorker jobWorker(JobStore jobs, JobJson json, OriginalImports originals, FullTextService text,
+                        OpenAlexService openAlex, TransactionTemplate transactions, JobAudit audit) {
+        return new JobWorker(jobs, json, originals, text, openAlex, transactions, audit);
     }
 
-    static class JobSchedule {
-        private final JobWorker worker;
+    @Bean
+    JobRunner jobRunner(JobStore jobs, JobWorker worker, JobAudit audit, TransactionTemplate transactions,
+                        WorkspaceProperties config) {
+        return new JobRunner(jobs, worker, audit, transactions, config.mineruTimeout());
+    }
 
-        JobSchedule(JobWorker worker) {
-            this.worker = worker;
-        }
+    @Bean
+    ApplicationListener<ApplicationReadyEvent> startJobs(JobRunner runner, OriginalImports originals,
+                                                          @Value("${paperflow.job-fallback-delay}") long delay) {
+        return event -> runner.start(delay, originals::cleanup);
+    }
 
-        @Scheduled(fixedDelayString = "${paperflow.job-delay}")
-        void tick() {
-            worker.drain();
+    @Bean
+    JobWakeup jobWakeup(JobRunner runner, com.paperflow.vector.VectorJobWorker vectors) {
+        return new JobWakeup(runner, vectors);
+    }
+
+    record JobWakeup(JobRunner runner, com.paperflow.vector.VectorJobWorker vectors) {
+        @EventListener
+        void queued(JobNotifications.Queued event) {
+            runner.notify(event.kind());
+            vectors.request(event.kind());
         }
     }
 }

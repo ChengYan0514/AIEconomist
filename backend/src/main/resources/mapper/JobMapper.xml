@@ -15,7 +15,7 @@
                  WHEN i.failed &gt; 0 THEN 'FAILED'
                  ELSE 'SUCCEEDED' END AS state,
             CASE WHEN i.queued + i.running + i.ready = 0 THEN i.finished_at END AS finished_at
-        FROM v2_job j
+        FROM ${source} j
         CROSS JOIN LATERAL (
             SELECT count(*)::int AS total, max(x.finished_at) AS finished_at,
                 (count(*) FILTER (WHERE x.state = 'READY'))::int AS ready,
@@ -54,14 +54,34 @@
         </foreach>
     </insert>
     <select id="get" resultType="com.paperflow.job.JobSummary">
-        <include refid="summary"/> WHERE j.job_id = CAST(#{id} AS uuid)
+        <include refid="summary"><property name="source" value="v2_job"/></include> WHERE j.job_id = CAST(#{id} AS uuid)
     </select>
     <select id="list" resultType="com.paperflow.job.JobSummary">
-        SELECT * FROM (<include refid="summary"/>) j <include refid="filters"/>
-        ORDER BY created_at DESC, job_id DESC LIMIT #{size} OFFSET #{offset}
+        <choose>
+            <when test="state != null and state != ''">
+                SELECT * FROM (<include refid="summary"><property name="source" value="v2_job"/></include>) j
+                <include refid="filters"/>
+                ORDER BY created_at DESC, job_id DESC LIMIT #{size} OFFSET #{offset}
+            </when>
+            <otherwise>
+                WITH page AS MATERIALIZED (
+                    SELECT * FROM v2_job <include refid="filters"/>
+                    ORDER BY created_at DESC, job_id DESC LIMIT #{size} OFFSET #{offset}
+                )
+                <include refid="summary"><property name="source" value="page"/></include>
+                ORDER BY j.created_at DESC, j.job_id DESC
+            </otherwise>
+        </choose>
     </select>
     <select id="count" resultType="long">
-        SELECT count(*) FROM (<include refid="summary"/>) j <include refid="filters"/>
+        SELECT count(*) FROM
+        <choose>
+            <when test="state != null and state != ''">
+                (<include refid="summary"><property name="source" value="v2_job"/></include>) j
+            </when>
+            <otherwise>v2_job</otherwise>
+        </choose>
+        <include refid="filters"/>
     </select>
     <select id="items" resultType="com.paperflow.job.JobItem">
         SELECT <include refid="itemFields"/> FROM v2_job_item <include refid="itemFilters"/>
@@ -97,37 +117,108 @@
         FROM v2_job_item WHERE job_id = CAST(#{previous} AS uuid) AND state = 'FAILED'
         AND <include refid="retryableInput"/>
     </insert>
-    <select id="claim" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
+    <sql id="executorKind">
+        <choose>
+            <when test="queue.name() == 'PARSE'">i.kind = 'PARSE'</when>
+            <when test="queue.name() == 'PUBLISH'">i.kind = 'PUBLISH'</when>
+            <when test="queue.name() == 'METADATA'">i.kind = 'METADATA'</when>
+            <when test="queue.name() == 'ORIGINAL_IMPORT'">i.kind = 'ORIGINAL_IMPORT'</when>
+            <when test="queue.name() == 'MATCH'">i.kind = 'MATCH'</when>
+            <otherwise>false</otherwise>
+        </choose>
+    </sql>
+    <select id="claim" resultType="com.paperflow.job.ClaimedJob" affectData="true" flushCache="true">
         WITH chosen AS (
-            SELECT i.job_id, i.sequence FROM v2_job_item i JOIN v2_job j USING (job_id)
-            WHERE i.state = 'QUEUED' AND i.kind NOT IN ('VECTORIZE', 'VECTOR_SYNC')
-            ORDER BY j.created_at, i.sequence, i.job_id LIMIT 1 FOR UPDATE OF i SKIP LOCKED
+            SELECT i.job_id, i.sequence, j.username, j.created_at FROM v2_job_item i JOIN v2_job j USING (job_id)
+            WHERE i.state = 'QUEUED' AND <include refid="executorKind"/>
+            ORDER BY j.created_at, i.sequence, i.job_id LIMIT #{limit} FOR UPDATE OF i SKIP LOCKED
         ), claimed AS (
-            UPDATE v2_job_item i SET state = 'RUNNING', claim_until = now() + #{seconds} * interval '1 second'
+            UPDATE v2_job_item i SET state = 'RUNNING', claim_until = clock_timestamp() + #{seconds} * interval '1 second'
             FROM chosen c WHERE i.job_id = c.job_id AND i.sequence = c.sequence
+            RETURNING i.*, c.username, c.created_at
+        )
+        SELECT <include refid="itemFields"/>, username FROM claimed ORDER BY created_at, sequence, job_id
+    </select>
+    <select id="expireClaims" resultType="com.paperflow.job.ClaimedJob" affectData="true" flushCache="true">
+        WITH expired AS (
+            SELECT job_id, sequence FROM v2_job_item
+            WHERE state = 'RUNNING' AND kind IN ('PARSE', 'PUBLISH', 'METADATA', 'ORIGINAL_IMPORT', 'MATCH')
+              AND claim_until &lt;= clock_timestamp()
+            ORDER BY claim_until, job_id, sequence LIMIT 500 FOR UPDATE SKIP LOCKED
+        ), finished AS (
+            UPDATE v2_job_item i SET state = 'FAILED', claim_until = NULL, finished_at = now(), message = '任务执行中断，可重试'
+            FROM expired e WHERE i.job_id = e.job_id AND i.sequence = e.sequence
             RETURNING i.*
-        ) SELECT <include refid="itemFields"/> FROM claimed
+        )
+        SELECT <include refid="itemFields"/>, j.username
+        FROM finished JOIN (SELECT job_id, username FROM v2_job) j USING (job_id)
     </select>
-    <select id="expireClaims" resultType="com.paperflow.job.JobItem" affectData="true" flushCache="true">
-        UPDATE v2_job_item SET state = 'FAILED', claim_until = NULL, finished_at = now(), message = '任务执行中断，可重试'
-        WHERE state = 'RUNNING' AND kind NOT IN ('VECTORIZE', 'VECTOR_SYNC') AND claim_until &lt;= clock_timestamp()
-        RETURNING <include refid="itemFields"/>
+    <sql id="runningLease">
+        job_id = CAST(#{id} AS uuid) AND sequence = #{sequence}
+        AND state = 'RUNNING' AND claim_until &gt; clock_timestamp()
+    </sql>
+    <update id="renew">
+        WITH active AS (
+            SELECT job_id, sequence, claim_until FROM v2_job_item WHERE <include refid="runningLease"/> FOR UPDATE SKIP LOCKED
+        )
+        UPDATE v2_job_item i SET claim_until = LEAST(#{deadline}, clock_timestamp() + #{seconds} * interval '1 second')
+        FROM active a WHERE i.job_id = a.job_id AND i.sequence = a.sequence
+          AND a.claim_until &gt; clock_timestamp() AND #{deadline} &gt; clock_timestamp()
+    </update>
+    <!-- Evaluate the wall-clock lease after acquiring the row lock. -->
+    <sql id="lockRunning">
+        SELECT job_id, sequence, claim_until FROM v2_job_item
+        WHERE job_id = CAST(#{id} AS uuid) AND sequence = #{sequence} AND state = 'RUNNING'
+        FOR UPDATE
+    </sql>
+    <select id="fence" resultType="boolean" flushCache="true">
+        WITH locked AS MATERIALIZED (<include refid="lockRunning"/>)
+        SELECT EXISTS (SELECT 1 FROM locked WHERE claim_until &gt; clock_timestamp())
     </select>
-    <select id="username" resultType="string">
-        SELECT username FROM v2_job WHERE job_id = CAST(#{id} AS uuid)
+    <update id="markReadyDuplicates">
+        UPDATE v2_job_item i SET result = jsonb_build_object(#{key}::text, d.paper_id)
+        FROM (VALUES
+          <foreach collection="duplicates" index="sequence" item="paperId" separator=",">
+              (#{sequence}::int, #{paperId}::varchar)
+          </foreach>
+        ) d(sequence, paper_id)
+        WHERE i.job_id = CAST(#{id} AS uuid) AND i.sequence = d.sequence AND i.state = 'READY'
+    </update>
+    <select id="archiveStatus" resultType="string">
+        WITH RECURSIVE lineage(job_id) AS (
+            SELECT job_id FROM v2_job WHERE job_id = CAST(#{archive} AS uuid)
+              AND kind = 'ORIGINAL_IMPORT' AND retry_of IS NULL
+            UNION
+            SELECT j.job_id FROM v2_job j JOIN lineage parent ON j.retry_of = parent.job_id
+            WHERE j.kind = 'ORIGINAL_IMPORT'
+        ), archive_refs AS MATERIALIZED (
+            SELECT job_id, state FROM v2_job_item
+            WHERE kind = 'ORIGINAL_IMPORT' AND input != '{}'::jsonb AND input->>'archive' = #{archive}::text
+        )
+        SELECT CASE
+            WHEN NOT EXISTS (SELECT 1 FROM lineage) THEN 'UNKNOWN'
+            WHEN EXISTS (SELECT 1 FROM archive_refs r WHERE NOT EXISTS (SELECT 1 FROM lineage l WHERE l.job_id = r.job_id))
+                THEN 'UNKNOWN'
+            WHEN EXISTS (SELECT 1 FROM v2_job_item WHERE job_id = CAST(#{archive} AS uuid)
+                         AND input != '{}'::jsonb AND input->>'archive' IS DISTINCT FROM #{archive}::text) THEN 'UNKNOWN'
+            WHEN EXISTS (
+                SELECT 1 FROM archive_refs r JOIN v2_job j USING (job_id)
+                WHERE r.state IN ('READY', 'QUEUED', 'RUNNING') OR (r.state = 'FAILED' AND j.confirmed_at IS NOT NULL)
+            ) THEN 'RETAIN'
+            ELSE 'UNREFERENCED' END
     </select>
     <select id="claimActive" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM v2_job_item WHERE job_id = CAST(#{id} AS uuid) AND sequence = #{sequence}
-            AND state = 'RUNNING' AND claim_until &gt; clock_timestamp())
+        SELECT EXISTS(SELECT 1 FROM v2_job_item WHERE <include refid="runningLease"/>)
     </select>
     <update id="checkpoint">
-        UPDATE v2_job_item SET result = CAST(#{result} AS jsonb)
-        WHERE job_id = CAST(#{id} AS uuid) AND sequence = #{sequence}
-              AND state = 'RUNNING' AND claim_until &gt; clock_timestamp()
+        WITH locked AS MATERIALIZED (<include refid="lockRunning"/>)
+        UPDATE v2_job_item i SET result = CAST(#{result} AS jsonb)
+        FROM locked l WHERE i.job_id = l.job_id AND i.sequence = l.sequence AND l.claim_until &gt; clock_timestamp()
     </update>
     <update id="finish">
-        UPDATE v2_job_item SET state = #{state}, paper_id = #{paperId}, claim_until = NULL, finished_at = now(),
+        WITH locked AS MATERIALIZED (<include refid="lockRunning"/>)
+        UPDATE v2_job_item i SET state = #{state}, paper_id = #{paperId}, claim_until = NULL, finished_at = now(),
             message = #{message}, result = COALESCE(CAST(#{result} AS jsonb), CASE WHEN kind = 'PARSE' THEN result END)
-        WHERE job_id = CAST(#{id} AS uuid) AND sequence = #{sequence} AND state = 'RUNNING' AND claim_until &gt; clock_timestamp()
+        FROM locked l WHERE i.job_id = l.job_id AND i.sequence = l.sequence AND l.claim_until &gt; clock_timestamp()
     </update>
 </mapper>

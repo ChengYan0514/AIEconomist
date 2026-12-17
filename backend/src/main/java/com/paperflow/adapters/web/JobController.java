@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.paperflow.account.model.AccountAccess;
 import com.paperflow.job.*;
+import com.paperflow.original.ImportRow;
 import com.paperflow.original.OriginalImports;
 import com.paperflow.vector.VectorSubmission;
 import org.springframework.http.HttpStatus;
@@ -58,7 +59,7 @@ public class JobController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     JobView confirm(@PathVariable UUID jobId, Principal actor) {
         return view(audit.run(actor.getName(), "JOB_SUBMIT", "JOB", jobId.toString(),
-                () -> jobs.confirm(jobId, actor.getName())));
+                () -> originals.confirm(jobId, actor.getName())));
     }
 
     @GetMapping("/jobs")
@@ -126,8 +127,10 @@ public class JobController {
         PreflightView preflight = null;
         if (item.kind() == JobKind.ORIGINAL_IMPORT) {
             preflight = preflight(item, result);
-            if (result instanceof ObjectNode fields && fields.remove(OriginalImports.PREFLIGHT_PATH) != null && fields.isEmpty()) {
-                result = null;
+            if (result instanceof ObjectNode fields &&
+                    (fields.has(OriginalImports.PREFLIGHT_PATH) || fields.has(ImportRow.CONFIRMED_DUPLICATE))) {
+                fields.remove(java.util.List.of(OriginalImports.PREFLIGHT_PATH, ImportRow.CONFIRMED_DUPLICATE));
+                if (fields.isEmpty()) result = null;
             }
         }
         String paperId = item.kind() == JobKind.VECTOR_SYNC ? null : item.paperId();

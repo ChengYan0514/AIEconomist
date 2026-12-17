@@ -2,6 +2,7 @@ package com.paperflow.vector;
 
 import com.paperflow.job.JobItem;
 import com.paperflow.job.JobJson;
+import com.paperflow.job.JobItemKey;
 import com.paperflow.settings.ServiceSettings.VectorConfig;
 import com.paperflow.vector.model.VectorException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -92,7 +93,15 @@ final class VectorCommit {
         if (outcomes.isEmpty()) return;
         var rows = rows(json, outcomes);
         if (store.finish(rows) != outcomes.size()) throw new IllegalStateException("向量任务终态写入不完整");
-        store.auditFinished(rows);
+        audit(outcomes);
+    }
+
+    void audit(List<Outcome> outcomes) {
+        var written = store.auditFinished(rows(json, outcomes));
+        var expected = outcomes.stream().map(outcome -> new JobItemKey(outcome.jobId(), outcome.sequence())).collect(Collectors.toSet());
+        if (written.size() != outcomes.size() || !expected.equals(new HashSet<>(written))) {
+            throw new IllegalStateException("向量任务逐项审计写入不完整");
+        }
     }
 
     static String[] keys(JobJson json, List<JobItem> items) {

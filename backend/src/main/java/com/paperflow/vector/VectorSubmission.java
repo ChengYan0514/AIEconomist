@@ -4,6 +4,7 @@ import com.paperflow.job.JobAudit;
 import com.paperflow.job.JobItem;
 import com.paperflow.job.JobJson;
 import com.paperflow.job.JobKind;
+import com.paperflow.job.JobNotifications;
 import com.paperflow.job.JobStore;
 import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.vector.model.VectorException;
@@ -23,9 +24,11 @@ public final class VectorSubmission {
     private final TransactionTemplate transactions;
     private final ServiceSettingsService settings;
     private final String collection;
+    private final JobNotifications notifications;
 
     public VectorSubmission(VectorStore store, JobStore jobs, JobJson json, JobAudit audit,
-                            TransactionTemplate transactions, ServiceSettingsService settings, VectorOptions options) {
+                            TransactionTemplate transactions, ServiceSettingsService settings, VectorOptions options,
+                            JobNotifications notifications) {
         this.store = store;
         this.jobs = jobs;
         this.json = json;
@@ -33,6 +36,7 @@ public final class VectorSubmission {
         this.transactions = transactions;
         this.settings = settings;
         this.collection = options.collection();
+        this.notifications = notifications;
     }
 
     public void requireEnabled(JobKind kind) {
@@ -53,6 +57,7 @@ public final class VectorSubmission {
                 jobs.create(id, JobKind.VECTOR_SYNC, actor, scope, null);
                 jobs.addItems(List.of(new JobItem(id, JobKind.VECTOR_SYNC, 1, collection, key, null, null, scope, "QUEUED", null, null)));
                 audit.submitted(actor, "JOB_SUBMIT", jobs.get(id));
+                notifications.afterCommit(JobKind.VECTOR_SYNC);
                 return id;
             });
         } catch (DuplicateKeyException race) {

@@ -1,6 +1,8 @@
 package com.paperflow.vector;
 
 import com.paperflow.job.JobItem;
+import com.paperflow.job.ClaimedJob;
+import com.paperflow.job.JobItemKey;
 import com.paperflow.vector.model.VectorRows.*;
 
 import java.util.List;
@@ -18,12 +20,11 @@ public interface VectorStore {
     List<String> lockPapers(String[] ids);
     int claimLegacy(String collection, String[] rows);
 
-    List<JobItem> claim(String kind, int limit, String collection);
+    List<ClaimedJob> claim(String kind, int limit, String collection);
     List<JobItem> expire();
     List<JobItem> lockClaims(String[] rows);
-    int extendClaims(String[] rows);
     int finish(String[] rows);
-    int auditFinished(String[] rows);
+    List<JobItemKey> auditFinished(String[] rows);
     UUID activeSync(String key);
     List<JobItem> cancelPaper(String paperId);
 

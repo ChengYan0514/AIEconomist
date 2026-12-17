@@ -81,6 +81,10 @@ public final class FileStorage implements OriginalStorage {
         }
     }
 
+    Path storedPath(String relative) throws IOException {
+        return inside(storage, relative);
+    }
+
     public Path newPath(String relative) throws IOException {
         Path path = inside(storage, relative);
         Files.createDirectories(path.getParent());

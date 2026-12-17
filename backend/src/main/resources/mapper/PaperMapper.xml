@@ -226,11 +226,36 @@
         WHERE source_id = #{sourceId} AND publication_year = #{year}
         ORDER BY paper_id
     </select>
-    <select id="range" resultType="string">
-        SELECT paper_id FROM v2_paper_read WHERE NOT archived AND source_id = #{sourceId}
-        <if test="yearFrom != null">AND year &gt;= #{yearFrom}</if>
-        <if test="yearTo != null">AND year &lt;= #{yearTo}</if>
+    <select id="jobTargets" resultType="com.paperflow.paper.manage.PaperJobTarget">
+        SELECT paper_id, title, revision, version, archived,
+               <choose><when test="kind == 'PARSE'">original_type</when><otherwise>NULL</otherwise></choose> AS original_type,
+               <choose><when test="kind == 'MATCH'">matched_work_id</when><otherwise>NULL</otherwise></choose> AS matched_work_id,
+               <choose><when test="kind == 'PUBLISH'">latest_parse_id, status</when>
+                       <otherwise>NULL::uuid AS latest_parse_id, NULL AS status</otherwise></choose>
+        FROM v2_paper_read
+        <choose>
+            <when test="sourceId != null">
+                WHERE NOT archived AND source_id = #{sourceId}
+                <if test="yearFrom != null">AND year &gt;= #{yearFrom}</if>
+                <if test="yearTo != null">AND year &lt;= #{yearTo}</if>
+            </when>
+            <otherwise>
+                WHERE paper_id = ANY(#{ids,typeHandler=com.paperflow.adapters.persistence.PgVarcharArrayTypeHandler})
+            </otherwise>
+        </choose>
         ORDER BY paper_id LIMIT #{limit}
+    </select>
+    <select id="identities" resultType="com.paperflow.paper.manage.PaperStore$BatchIdentity">
+        SELECT p.paper_id, p.source_id, p.publication_year AS year, p.title, p.authors
+        FROM v2_paper p JOIN (VALUES
+            <foreach collection="ranges" item="range" separator=",">
+                (#{range.sourceId}::varchar, #{range.year}::int)
+            </foreach>
+        ) requested(source_id, year) ON p.source_id = requested.source_id AND p.publication_year = requested.year
+        UNION
+        SELECT paper_id, source_id, publication_year AS year, title, authors FROM v2_paper
+        WHERE paper_id = ANY(#{ids,typeHandler=com.paperflow.adapters.persistence.PgVarcharArrayTypeHandler})
+        ORDER BY paper_id
     </select>
     <select id="sourceExists" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM ${schema}.sources WHERE id = #{sourceId})

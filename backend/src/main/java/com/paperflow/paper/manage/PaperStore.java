@@ -18,7 +18,8 @@ public interface PaperStore {
     long count(PaperFilter filter);
     List<StatusCount> activeStatusCounts();
     List<IdentityRow> atSourceYear(String sourceId, int year);
-    List<String> range(String sourceId, Integer yearFrom, Integer yearTo, int limit);
+    List<PaperJobTarget> jobTargets(String[] ids, String sourceId, Integer yearFrom, Integer yearTo, int limit, String kind);
+    List<BatchIdentity> identities(List<SourceYear> ranges, String[] ids);
     boolean sourceExists(String schema, String sourceId);
     int add(String id, PaperMetadata data, StoredOriginal file);
     int lock(String id);
@@ -27,6 +28,9 @@ public interface PaperStore {
     int replace(String id, StoredOriginal file);
 
     record StatusCount(PaperStatus status, long total) {}
+
+    record SourceYear(String sourceId, int year) {}
+    record BatchIdentity(String paperId, String sourceId, Integer year, String title, String authors) {}
 
     record IdentityRow(String paperId, String title, String authors) {}
 }

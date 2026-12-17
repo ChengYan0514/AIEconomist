@@ -6,6 +6,7 @@ import com.paperflow.adapters.vector.MilvusRestClient;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.job.JobAudit;
 import com.paperflow.job.JobJson;
+import com.paperflow.job.JobNotifications;
 import com.paperflow.job.JobStore;
 import com.paperflow.settings.ServiceSettings;
 import com.paperflow.settings.ServiceSettingsService;
@@ -92,15 +93,16 @@ class VectorConfiguration {
 
     @Bean
     VectorSubmission vectorSubmission(VectorStore store, JobStore jobs, JobJson json, JobAudit audit,
-                                      TransactionTemplate transactions, ServiceSettingsService settings, VectorOptions options) {
-        return new VectorSubmission(store, jobs, json, audit, transactions, settings, options);
+                                      TransactionTemplate transactions, ServiceSettingsService settings, VectorOptions options,
+                                      JobNotifications notifications) {
+        return new VectorSubmission(store, jobs, json, audit, transactions, settings, options, notifications);
     }
 
     @Bean
-    VectorJobWorker vectorJobWorker(VectorStore store, JobJson json,
+    VectorJobWorker vectorJobWorker(VectorStore store, JobStore jobs, JobJson json,
                                     TransactionTemplate transactions, VectorOptions options, ServiceSettingsService settings,
                                     VectorPipeline pipeline, VectorSyncService sync, VectorCleanup cleanup) {
-        return new VectorJobWorker(store, json, transactions, options, settings, pipeline, sync, cleanup);
+        return new VectorJobWorker(store, jobs, json, transactions, options, settings, pipeline, sync, cleanup);
     }
 
     @Bean

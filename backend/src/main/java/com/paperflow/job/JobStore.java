@@ -1,6 +1,7 @@
 package com.paperflow.job;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public interface JobStore {
@@ -15,10 +16,13 @@ public interface JobStore {
     long countPaperHistory(String paperId);
     int confirm(UUID id);
     int queueReady(UUID id);
+    int markReadyDuplicates(UUID id, String key, Map<Integer, String> duplicates);
+    boolean fence(UUID id, int sequence);
+    String archiveStatus(UUID archive);
     int retryFailed(UUID id, UUID previous);
-    JobItem claim(long seconds);
-    List<JobItem> expireClaims();
-    String username(UUID id);
+    List<ClaimedJob> claim(JobKind queue, int limit, long seconds);
+    List<ClaimedJob> expireClaims();
+    int renew(UUID id, int sequence, long seconds, java.time.OffsetDateTime deadline);
     boolean claimActive(UUID id, int sequence);
     int checkpoint(UUID id, int sequence, String result);
     int finish(UUID id, int sequence, String paperId, String state, String message, String result);

@@ -48,6 +48,7 @@ paperflow:
   admin-password: ${PAPERFLOW_ADMIN_PASSWORD:}
   csv-export-concurrency: ${PAPERFLOW_CSV_EXPORT_CONCURRENCY:2}
   job-delay: ${PAPERFLOW_JOB_DELAY:1000}
+  job-fallback-delay: 10000
   causal:
     enabled: ${PAPERFLOW_CAUSAL_ENABLED:false}
     default-mode: ${PAPERFLOW_CAUSAL_DEFAULT_MODE:RAW}

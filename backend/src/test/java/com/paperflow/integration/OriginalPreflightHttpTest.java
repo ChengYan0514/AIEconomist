@@ -18,13 +18,12 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.UUID;
-
 import static com.paperflow.integration.WorkspaceFixture.PDF;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
 @SpringBootTest(classes = Paperflow.class)
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "PAPERFLOW_TEST_JDBC_URL", matches = "jdbc:postgresql:.*")
@@ -35,14 +34,12 @@ class OriginalPreflightHttpTest {
     @Autowired JdbcTemplate jdbc;
     private WorkspaceHttp http;
     private MockHttpSession admin;
-
     @DynamicPropertySource
     static void configuration(DynamicPropertyRegistry properties) {
         fixture = WorkspaceFixture.configure(properties);
+        properties.add("paperflow.job-fallback-delay", () -> 100);
     }
-
     @AfterAll static void stop() { if (fixture != null) fixture.close(); }
-
     @BeforeEach
     void signIn() throws Exception {
         http = new WorkspaceHttp(mvc, json);
@@ -124,9 +121,47 @@ class OriginalPreflightHttpTest {
         assertThat(skipped.required("result").required("paperId")).isEqualTo(http.body(registration).required("paperId"));
     }
 
+    @Test
+    void keepsAnArchiveAcrossTwoRetriesAndRemovesAnArchiveWithNoEligibleReferences() throws Exception {
+        String id = preflight("""
+                S123,2025,Retry batch good,Alice,files/paper.pdf
+                S123,2025,Retry batch broken,Alice,files/other.pdf
+                """, true).required("jobId").asText();
+        var archive = fixture.storage().resolve("imports").resolve(id).resolve("batch.zip");
+        byte[] original = Files.readAllBytes(archive);
+        Files.write(archive, WorkspaceFixture.zip("batch.csv", "corrupted later", "files/paper.pdf", PDF));
+        confirm(id);
+        assertThat(await(id, "PARTIAL").required("canRetry").asBoolean()).isTrue();
+        String first = retry(id);
+        assertThat(await(first, "FAILED").required("canRetry").asBoolean()).isTrue();
+        assertThat(archive).exists();
+        Files.write(archive, original);
+        await(retry(first), "SUCCEEDED");
+        assertThat(archive).exists();
+
+        String clean = preflight("S123,2025,Retirable archive,Alice,files/paper.pdf\n").required("jobId").asText();
+        var unused = fixture.storage().resolve("imports").resolve(clean).resolve("batch.zip");
+        assertThat(unused).exists();
+        confirm(clean);
+        await(clean, "SUCCEEDED");
+        for (int attempt = 0; attempt < 100 && Files.exists(unused); attempt++) Thread.sleep(50);
+        assertThat(unused).doesNotExist();
+        assertThat(archive).exists();
+    }
+
+    private String retry(String id) throws Exception {
+        return http.body(mvc.perform(http.write(post("/api/jobs/{id}/retry", id), admin, null))
+                .andExpect(status().isAccepted()).andReturn()).required("jobId").asText();
+    }
+
     private JsonNode preflight(String rows) throws Exception {
-        byte[] zip = WorkspaceFixture.zip("batch.csv", "source_id,year,paper_title,authors,file_path\n" + rows,
-                "files/paper.pdf", PDF);
+        return preflight(rows, false);
+    }
+
+    private JsonNode preflight(String rows, boolean secondEntry) throws Exception {
+        String csv = "source_id,year,paper_title,authors,file_path\n" + rows;
+        byte[] zip = secondEntry ? WorkspaceFixture.zip("batch.csv", csv, "files/paper.pdf", PDF, "files/other.pdf", PDF)
+                : WorkspaceFixture.zip("batch.csv", csv, "files/paper.pdf", PDF);
         var upload = multipart("/api/imports").file(new MockMultipartFile("file", "preflight.zip", "application/zip", zip));
         return http.body(mvc.perform(http.write(upload, admin, null)).andExpect(status().isCreated()).andReturn());
     }

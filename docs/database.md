@@ -181,6 +181,8 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 
 核心索引：非 `ORIGINAL_IMPORT` 的活跃任务项唯一索引 `v2_job_one_active_paper_stage (kind, paper_id)`、待领取索引 `v2_job_items_queued`、租约过期索引 `v2_job_items_expiring`、失败解析/发布索引 `v2_job_failed_paper`，以及供论文处理记录查询的 `v2_job_items_by_paper (paper_id)`。[任务查询与写入](../backend/src/main/resources/mapper/JobMapper.xml) · [处理记录索引](../backend/src/main/resources/db/migration/V5__paper_job_history.sql)
 
+`V16` 为待领取任务项添加类型索引，并为原件导入任务项的 `input.archive` 添加索引。预检待确认、排队、运行或仍可重试的任务项保留原 ZIP。重试任务复制原任务项的 `input`，原任务项仍符合重试条件时，成功的重试也会保留该 ZIP。清理前按归档标识重新核对引用及归属。[V16 迁移](../backend/src/main/resources/db/migration/V16__job_archive_and_topic_revision.sql)
+
 ### 因果工作区
 
 #### `v2_causal_batch`
@@ -300,7 +302,9 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `work_author` | 主键 `(work_id, author_id)`；外键 `work_id -> work(work_id) ON DELETE CASCADE`；索引 `ix_work_author_author_name (author_name)` | 作品作者明细：`work_id`、`author_id`、`author_name`（`text`）、`author_position`。书目匹配时按 `author_id` 排序拼接 `author_name`。 |
 | `work_topic` | 主键 `(work_id, topic_id)`；外键 `work_id -> work(work_id) ON DELETE CASCADE`；部分索引 `idx_work_topic_subfield (subfield_name)` | 作品学科与主题表：`topic_name`、`field_name`、`subfield_name`、`domain_name`（均为 `text`），保留历史 `keywords`、`description`，供因果图谱和领域分析筛选使用。 |
 
-导入任务按 `work_id` 每批最多 500 条，在来源级事务锁内按 `work` → `work_source` → `work_author` → `work_topic` 顺序 UPSERT；出版来源列表由 `v2_paper.source_id` 聚合，来源名称直接关联 `${schema}.sources` 获取。
+导入任务按 `work_id` 每批最多 500 条，在来源级事务锁内按 `work` → `work_source` → `work_author` → `work_topic` 顺序 UPSERT。出版来源列表由 `v2_paper.source_id` 聚合，来源名称直接关联 `${schema}.sources` 获取。
+
+`V16` 增加单行 `v2_openalex_topic_revision`。每个实际新增或更新主题数据的批次在同一事务递增 `revision`，供读模型判断是否需要刷新。重试可从头重扫，重放相同主题数据不会递增版本。[V16 迁移](../backend/src/main/resources/db/migration/V16__job_archive_and_topic_revision.sql)
 
 ## 因果事实与发布控制表（原地共享读写）
 
@@ -354,4 +358,4 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `works_topics` | `work_id`、`topic_id` | 获取作品关联的 OpenAlex 主题 ID。 |
 | `topics` | `id`、`display_name`、`field_display_name`、`subfield_display_name`、`domain_display_name` | 同步作品主题与学科层级信息写入 `work_topic`。 |
 
-快照导入按作品 ID 分批（去重后每批最多 500 条），依次写入 `work`、`work_source`、`work_author` 与 `work_topic`。[来源校验](../backend/src/main/resources/mapper/PaperMapper.xml) · [快照查询](../backend/src/main/resources/mapper/OpenAlexMapper.xml) · [快照测试结构](../backend/src/test/resources/snapshot.sql)
+快照导入在限时的只读事务中按来源流式读取去重后的作品 ID，包含非主位置。每批最多 500 条作品，依次写入 `work`、`work_source`、`work_author` 与 `work_topic`。[来源校验](../backend/src/main/resources/mapper/PaperMapper.xml) · [快照查询](../backend/src/main/resources/mapper/OpenAlexMapper.xml) · [快照测试结构](../backend/src/test/resources/snapshot.sql)
