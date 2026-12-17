@@ -18,7 +18,10 @@ public interface CausalBatchStore {
     ) {}
 
     List<TargetCandidate> resolveTargets(TargetSpec target, int limitPlusOne);
-    List<BlockExportRow> loadPublishedBlocks(String paperId);
+    record PublishedBlocks(UUID parseId, List<BlockExportRow> blocks) {}
+    PublishedBlocks loadPublishedBlocks(String paperId);
+    void lockPublication(String paperId, UUID runId);
+    boolean publishedAfterBatchStarted(UUID runId);
     boolean isPaperEligible(String paperId, String expectedWorkId, String expectedSourceId);
     void createBatch(UUID batchId, IngestionMode mode, ReviewPolicy reviewPolicy, String scopeJson, String configJson, List<RunRow> runs);
     BatchRow findBatch(UUID batchId);

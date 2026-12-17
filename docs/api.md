@@ -70,7 +70,7 @@ curl --fail-with-body -sS -b "$cookie" "$base/session"
 | `q` | 去掉首尾空白后最多 200 个字符，忽略大小写，在标题、论文 ID、作者或 DOI 中查找子串 |
 | `sourceId` | OpenAlex 出版来源 ID，按规范化后的 ID 精确筛选 |
 | `yearFrom`、`yearTo` | 可分别省略，范围为 `1000` 至 `9999`，包含边界，起始年须小于或等于结束年 |
-| `status` | `UNPROCESSED` 待处理、`READY` 有可导入的解析产物、`PUBLISHED` 有已发布全文、`FAILED` 解析或全文导入失败、`UNSUPPORTED` 当前格式暂不支持解析 |
+| `status` | `UNPROCESSED` 待处理、`READY` 已归档且有待迁移全文、`PUBLISHED` 有已发布全文、`FAILED` 解析或全文导入失败、`UNSUPPORTED` 当前格式暂不支持解析 |
 | `archived` | 默认 `false`，只返回未归档论文。`true` 只返回已归档论文 |
 
 导出文件名为 `paperflow-papers.csv`，使用带 BOM 的 UTF-8，列为 `paper_id,source_id,year,paper_title,authors,doi,status`。可能被电子表格解释为公式的文本值会带前导单引号。
@@ -111,7 +111,7 @@ paper_id=$(write_api -F "sourceId=$source_id" -F 'year=2024' -F 'title=Example p
 
 内容块包含 `sequence`、`type`、`text`、`page`、`hasAsset`、`attributes`。`sequence` 是文档顺序编号，`page` 是内容所在的原始文档页码。`text` 可为 `null`，`attributes` 按块类型携带结构化属性。`hasAsset=true` 表示已登记资源，图片请求仍可能因文件缺失返回 `404`。
 
-发起 `PARSE` 生成解析产物，任务完成后发起 `PUBLISH` 导入解析内容。两步都使用 `POST /api/jobs`，正文分别可用 `{"kind":"PARSE","paperIds":["论文 ID"]}` 和 `{"kind":"PUBLISH","paperIds":["论文 ID"]}`。每步查询任务详情及逐项结果。全文发布成功后读取内容块。同一原件重新解析期间，已发布全文可继续查阅。替换原件后，需要为当前原件完成这两个步骤才能发布对应的全文。
+通过 `POST /api/jobs` 提交 `{"kind":"PARSE","paperIds":["论文 ID"]}`。提交和重试需要 `JOB_READ`、`PDF_PARSE`，成功时原子发布，并按原件哈希和配置复用有效产物。已发布的相同内容会跳过。全文读取权限独立。失败时同一修订的已发布全文可继续查阅。替换原件后需要重新提交解析。
 
 ## 论文全文向量化
 
@@ -163,8 +163,7 @@ S123,2024,Example paper,Alice;Bob,files/paper.pdf
 
 | `kind` | 提交时的范围与用途 |
 | --- | --- |
-| `PARSE` | `paperIds` 或 `sourceId`，解析当前 PDF 原件 |
-| `PUBLISH` | `paperIds` 或 `sourceId`，按提交时选定的解析产物导入全文 |
+| `PARSE` | `paperIds` 或 `sourceId`，解析当前 PDF 原件并发布 |
 | `MATCH` | `paperIds` 或 `sourceId`，匹配 OpenAlex 作品 |
 | `METADATA` | `sourceId`，从配置的 OpenAlex 快照导入该来源的作品元数据 |
 | `VECTORIZE` | 发布全文的单篇或批量向量化，可选强制重算 |
@@ -175,9 +174,11 @@ S123,2024,Example paper,Alice;Bob,files/paper.pdf
 
 任务摘要返回 `jobId`、`kind`、`state`、`username`、`retryOf`、`createdAt`、`finishedAt`、`confirmedAt`、`scope`，以及 `total`、`ready`、`queued`、`running`、`succeeded`、`skipped`、`failed` 计数和 `canRetry`。`retryOf`、`finishedAt`、`confirmedAt` 可为 `null`。`scope` 包含来源范围、`selectedCount` 或 ZIP 的 `filename`。`canRetry` 表示整个任务已经结束并有可重试的失败项，调用者还需相应任务类型的执行权限。重试范围包含整个任务中符合条件的失败项，重试响应的 `retryOf` 指向原任务。
 
+历史 `PUBLISH` 可筛选并查看详情与论文历史，`canRetry=false`，重试返回 409。新建 `PUBLISH` 返回 400 并提示改用解析即发布。只有 `VECTORIZE` 接受 `force=true`。
+
 任务摘要状态为 `READY`、`QUEUED`、`RUNNING`、`SUCCEEDED`、`FAILED`、`PARTIAL`。`READY` 表示有项目等待确认。`queued + running` 大于零时可继续轮询。终态中，有成功项和失败项时为 `PARTIAL`，有失败项且无成功项时为 `FAILED`，无失败项时为 `SUCCEEDED`，包括全部跳过的情况。
 
-任务项返回 `sequence`、`target`、`paperId`、`state`、`message`、`result` 和 `inputError`。`inputError` 为真时，需修正 ZIP 输入并重新上传。项状态为 `READY`、`QUEUED`、`RUNNING`、`SUCCEEDED`、`SKIPPED`、`FAILED`。`state` 按任务项状态精确筛选，空值返回所有状态，其他非空值返回空列表。任务项的分页总数按筛选结果计算，任务摘要继续统计整个任务。`paperId`、`message`、`result` 可为 `null`。`result` 随类型变化，例如导入原件的 `{paperId}`、OpenAlex 元数据导入的 `{imported}`、匹配的 `{message, candidates, matched, candidateSource}`，以及解析执行时登记的 `{taskId, fileId, uploaded}`。当 `succeeded`、`skipped` 或 `failed` 非零时，可在任务项中进一步判断每个目标的结果。
+任务项返回 `sequence`、`target`、`paperId`、`state`、`message`、`result` 和 `inputError`。`inputError` 为真时，需修正 ZIP 输入并重新上传。项状态为 `READY`、`QUEUED`、`RUNNING`、`SUCCEEDED`、`SKIPPED`、`FAILED`。`state` 按任务项状态精确筛选，空值返回所有状态，其他非空值返回空列表。任务项的分页总数按筛选结果计算，任务摘要继续统计整个任务。`paperId`、`message`、`result` 可为 `null`。`result` 随类型变化，例如导入原件的 `{paperId}`、OpenAlex 元数据导入的 `{imported}`、匹配的 `{message, candidates, matched, candidateSource}`，以及解析执行时登记的 `{taskId, fileId, uploaded, parserFingerprint}` 或完成时的 `{parseId, cacheHit}`。当 `succeeded`、`skipped` 或 `failed` 非零时，可在任务项中进一步判断每个目标的结果。
 
 论文处理记录需要 `PAPER_READ` 和 `JOB_READ`，支持历史和已归档的论文 ID。记录包含 `jobId`、`sequence`、`kind`、任务项的 `state` 和 `message`，以及任务提交时间 `createdAt`。先按论文 ID 筛选，再按提交时间和任务 ID 降序以及 `sequence` 升序分页。ZIP 行在导入成功或预检、执行时找到已登记论文时，按实际论文 ID 纳入记录。未知论文返回 `404 PAPER_NOT_FOUND`，仅有历史处理状态的论文返回空分页。
 
@@ -220,7 +221,7 @@ S123,2024,Example paper,Alice;Bob,files/paper.pdf
 | `PUT /api/roles/{roleId}` | 同创建，另含编辑所依据的 `expectedUserCount` | `200`，更新后的角色详情 |
 | `DELETE /api/roles/{roleId}` | 角色 ID | `204`，未分配的自定义角色已删除 |
 
-这些接口需要系统管理员权限。内置角色 ID 和权限固定，自定义角色 ID 由服务端生成。自定义角色可包含业务权限，权限依赖由目录的 `requires` 字段提供且保存时校验。CSV 可独立授权。出版来源搜索也向有文件解析或解析内容导入权限的用户开放，以便按出版来源提交处理任务。
+这些接口需要系统管理员权限。内置角色 ID 和权限固定，自定义角色 ID 由服务端生成。自定义角色可包含业务权限，权限依赖由目录的 `requires` 字段提供且保存时校验。CSV 可独立授权。出版来源搜索也向有解析即发布或全文向量管理权限的用户开放，以便按出版来源提交处理任务。
 
 人数及成员包含启用和停用用户。编辑期间分配人数变化时返回 `409 ROLE_ASSIGNMENTS_CHANGED`。将所有成员重新分配后方可删除，否则返回 `409 ROLE_IN_USE`。角色调配或权限变更后，已有会话的后续请求立即使用新权限。
 

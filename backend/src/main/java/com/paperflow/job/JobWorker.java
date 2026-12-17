@@ -1,7 +1,5 @@
 package com.paperflow.job;
 
-import com.paperflow.fulltext.FullTextService;
-import com.paperflow.fulltext.ParseTask;
 import com.paperflow.job.JobExecution.Outcome;
 import com.paperflow.openalex.OpenAlexService;
 import com.paperflow.original.ImportRow;
@@ -26,16 +24,16 @@ public final class JobWorker {
     private final JobStore jobs;
     private final JobJson json;
     private final OriginalImports originals;
-    private final FullTextService text;
+    private final ParseJobs parsing;
     private final OpenAlexService openAlex;
     private final JobExecution execution;
 
-    public JobWorker(JobStore jobs, JobJson json, OriginalImports originals, FullTextService text, OpenAlexService openAlex,
+    public JobWorker(JobStore jobs, JobJson json, OriginalImports originals, ParseJobs parsing, OpenAlexService openAlex,
                      TransactionTemplate transactions, JobAudit audit) {
         this.jobs = jobs;
         this.json = json;
         this.originals = originals;
-        this.text = text;
+        this.parsing = parsing;
         this.openAlex = openAlex;
         this.execution = new JobExecution(jobs, transactions, audit);
     }
@@ -47,6 +45,10 @@ public final class JobWorker {
         }
         if (kind == JobKind.MATCH) {
             matchBatch(batch);
+            return;
+        }
+        if (kind == JobKind.PARSE) {
+            batch.forEach(parsing::run);
             return;
         }
         for (var claim : batch) {
@@ -111,8 +113,7 @@ public final class JobWorker {
     private void execute(JobItem item, String actor, Runnable claim) throws IOException, InterruptedException {
         switch (item.kind()) {
             case ORIGINAL_IMPORT -> throw new IllegalStateException("Original imports require an archive batch");
-            case PARSE -> parse(item, actor, claim);
-            case PUBLISH -> publish(item, actor, claim);
+            case PARSE, PUBLISH -> throw new IllegalStateException("Atomic parsing requires the parse worker");
             case MATCH -> throw new IllegalStateException("Matching requires a candidate batch");
             case VECTORIZE, VECTOR_SYNC -> throw new IllegalStateException("Vector jobs require the vector worker");
             case METADATA -> {
@@ -145,22 +146,6 @@ public final class JobWorker {
     private void skipOriginal(JobItem item, String actor, String paperId) {
         execution.completed(item.withPaperId(paperId), actor, new Outcome("SKIPPED", "论文已存在",
                 json.write(Map.of("paperId", paperId)), "DUPLICATE_PAPER", null));
-    }
-
-    private void parse(JobItem item, String actor, Runnable claim) throws IOException, InterruptedException {
-        ParseTask previous = item.result() == null ? null : json.read(item.result(), ParseTask.class);
-        text.parse(item.paperId(), item.fileRevision(), previous, task -> {
-            if (jobs.checkpoint(item.jobId(), item.sequence(), json.write(task)) != 1) throw expired();
-        }, claim, () -> execution.completed(item, actor, new Outcome("SUCCEEDED", "解析已完成", null, null, item.fileRevision())));
-    }
-
-    private void publish(JobItem item, String actor, Runnable claim) throws IOException {
-        String target = json.tree(item.input()).path("parseId").asText(null);
-        boolean published = text.publish(item.paperId(), item.fileRevision(), target == null ? null : UUID.fromString(target),
-                claim, () -> execution.completed(item, actor, new Outcome("SUCCEEDED", "全文已发布", null, null, item.fileRevision())));
-        if (!published) {
-            execution.completed(item, actor, new Outcome("SKIPPED", "该解析产物已发布", null, "ALREADY_PUBLISHED", item.fileRevision()));
-        }
     }
 
     private void match(JobItem item, String actor, OpenAlexService.MatchPlan plan) {

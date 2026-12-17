@@ -40,6 +40,8 @@ final class WorkspaceFixture implements AutoCloseable {
     private final AtomicInteger uploads = new AtomicInteger();
     private final AtomicInteger reads = new AtomicInteger();
     private volatile long healthDelayMillis;
+    private volatile Runnable resultGate = () -> {};
+    private volatile boolean malformedResult;
 
     WorkspaceFixture() {
         try {
@@ -65,6 +67,7 @@ final class WorkspaceFixture implements AutoCloseable {
         properties.add("paperflow.openalex-schema", fixture::snapshot);
         properties.add("paperflow.storage", fixture::storage);
         properties.add("paperflow.mineru-url", fixture::mineru);
+        properties.add("paperflow.mineru-deployment-version", () -> "fixture-image+weights+default");
         properties.add("paperflow.mineru-timeout", () -> "PT5S");
         properties.add("paperflow.journal-cache-ttl", () -> "PT0S");
         properties.add("paperflow.causal.engine-url", fixture::causalEngineUrl);
@@ -122,6 +125,9 @@ final class WorkspaceFixture implements AutoCloseable {
 
     int mineruSubmissions() { return task.get(); }
     int mineruUploads() { return uploads.get(); }
+    void letMineruPollSucceed() { reads.set(1); }
+    void gateMineruResult(Runnable gate) { resultGate = gate; }
+    void malformedMineruResult(boolean malformed) { malformedResult = malformed; }
     void delayMineruHealth(long millis) { healthDelayMillis = millis; }
 
     private void mineruResponse(HttpExchange exchange) throws IOException {
@@ -139,7 +145,8 @@ final class WorkspaceFixture implements AutoCloseable {
             } else if (path.contains("/uploads/") && exchange.getRequestMethod().equals("PUT")) {
                 acceptUpload(exchange);
             } else if (path.endsWith("/content")) {
-                respond(exchange, zip("structured_content.json", """
+                resultGate.run();
+                respond(exchange, zip("structured_content.json", malformedResult ? "[]" : """
                         {"pages":[{"page_idx":0,"blocks":[{"type":"text","content":"Parsed body"}]},
                         {"page_idx":3,"blocks":[{"type":"paragraph_title","level":2,"content":"Results"},
                         {"type":"table","bbox":[10,20,30,40],"content":"<table></table>",
@@ -172,7 +179,7 @@ final class WorkspaceFixture implements AutoCloseable {
 
     private void acceptUpload(HttpExchange exchange) throws IOException {
         if (!"application/octet-stream".equals(exchange.getRequestHeaders().getFirst("Content-Type")) ||
-                !PDF.equals(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8))) {
+                !new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8).startsWith("%PDF-")) {
             exchange.sendResponseHeaders(400, -1);
             return;
         }

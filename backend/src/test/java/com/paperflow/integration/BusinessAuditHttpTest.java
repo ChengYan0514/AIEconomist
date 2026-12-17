@@ -18,7 +18,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
@@ -35,7 +34,6 @@ class BusinessAuditHttpTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
-    @Autowired DataSource dataSource;
     private WorkspaceHttp http;
     private MockHttpSession admin;
 
@@ -93,11 +91,12 @@ class BusinessAuditHttpTest {
         role.putArray("permissions").add("JOB_READ");
         String roleId = write(post("/api/roles"), admin, role, 201).path("id").asText();
         var reader = http.activate(admin, "audit.jobs.reader", "任务查阅员", roleId, "audit-job-reader-password");
-        String job = start("PUBLISH", "legacy-001");
-        var deniedSubmission = missingKind.put("kind", "PUBLISH");
+        String job = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO v2_job (job_id, kind, username) VALUES (CAST(? AS uuid), 'PARSE', 'integration')", job);
+        var deniedSubmission = missingKind.put("kind", "PARSE");
         write(post("/api/jobs"), reader, deniedSubmission, 403);
         write(post("/api/jobs/{id}/retry", job), reader, null, 403);
-        audit("PUBLISH", "JOB_SUBMIT", "DENIED", "audit.jobs.reader");
+        audit("PARSE", "JOB_SUBMIT", "DENIED", "audit.jobs.reader");
         audit(job, "JOB_RETRY", "DENIED", "audit.jobs.reader");
         mvc.perform(get("/api/audit-events").session(admin).param("actor", "audit.jobs.reader").param("outcome", "FAILED"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
@@ -125,37 +124,27 @@ class BusinessAuditHttpTest {
     }
 
     @Test
-    void expiredPublishCannotWriteFullTextOrASuccessfulAuditEvent() throws Exception {
+    void rejectedPublicationAuditRollsBackTheArtifactCacheBlocksAndPointer() throws Exception {
         String id = write(multipart("/api/papers").file(new MockMultipartFile("file", "lease.pdf",
                         "application/pdf", PDF.getBytes(StandardCharsets.US_ASCII)))
                 .param("title", "Lease fixture").param("sourceId", "S123").param("year", "2024").param("authors", "Alice"),
                 admin, null, 201).path("paperId").asText();
         String parse = start("PARSE", id);
         await(parse, "FAILED");
-        assertThat(audit(parse, "JOB_EXECUTE", "FAILED", "integration").path("code").asText()).isEqualTo("PARSE_FAILED");
-        String retry = write(post("/api/jobs/{id}/retry", parse), admin, null, 202).path("jobId").asText();
-        assertThat(audit(retry, "JOB_RETRY", "SUCCEEDED", "integration").path("retryOf").asText()).isEqualTo(parse);
-        await(retry, "SUCCEEDED");
-        String publish;
-        try (var connection = dataSource.getConnection();
-             var lock = connection.prepareStatement("SELECT paper_id FROM v2_paper WHERE paper_id = ? FOR UPDATE")) {
-            connection.setAutoCommit(false);
-            lock.setString(1, id);
-            lock.executeQuery().close();
-            publish = start("PUBLISH", id);
-            await(publish, "RUNNING");
-            jdbc.update("UPDATE v2_job_item SET claim_until = clock_timestamp() WHERE job_id = CAST(? AS uuid)", publish);
-            connection.commit();
+        jdbc.execute("""
+                ALTER TABLE v2_audit_event ADD CONSTRAINT test_reject_publish_audit
+                CHECK (action <> 'PAPER_PUBLISH' OR outcome <> 'SUCCEEDED')
+                """);
+        try {
+            String retry = write(post("/api/jobs/{id}/retry", parse), admin, null, 202).path("jobId").asText();
+            await(retry, "FAILED");
+            assertThat(audit(retry, "JOB_RETRY", "SUCCEEDED", "integration").path("retryOf").asText()).isEqualTo(parse);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM v2_parse_artifact WHERE paper_id = ?", Long.class, id)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM v2_parse_cache", Long.class)).isZero();
+            assertThat(getPaper(id).path("status").asText()).isEqualTo("FAILED");
+        } finally {
+            jdbc.execute("ALTER TABLE v2_audit_event DROP CONSTRAINT test_reject_publish_audit");
         }
-        await(publish, "FAILED");
-        assertThat(audit(publish, "JOB_EXECUTE", "FAILED", "integration").path("code").asText()).isEqualTo("CLAIM_EXPIRED");
-        assertThat(audit(id, "PAPER_PUBLISH", "FAILED", "integration").path("jobId").asText()).isEqualTo(publish);
-        mvc.perform(get("/api/audit-events").session(admin).param("action", "PAPER_PUBLISH")
-                        .param("objectId", id).param("outcome", "SUCCEEDED"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
-        mvc.perform(get("/api/papers/{id}/blocks", id).session(admin))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
-        assertThat(getPaper(id).path("status").asText()).isEqualTo("READY");
     }
 
     private String start(String kind, String id) throws Exception {

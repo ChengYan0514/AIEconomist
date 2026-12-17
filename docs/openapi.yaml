@@ -587,6 +587,7 @@ paths:
         '409': {$ref: '#/components/responses/Error'}
     delete:
       operationId: restorePaper
+      description: 若有历史待发布内容，先校验产物，再在恢复事务中切换发布指针。校验冲突返回 409，论文保持归档。
       responses:
         '200': {$ref: '#/components/responses/Paper'}
         '400': {$ref: '#/components/responses/Error'}
@@ -912,6 +913,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
     post:
       operationId: startJob
+      description: 需要 JOB_READ。PARSE 还需要 PDF_PARSE，成功即发布。提交历史 PUBLISH 类型返回 400，请使用解析即发布。
       requestBody:
         required: true
         content:
@@ -919,9 +921,16 @@ paths:
             schema:
               type: object
               required: [kind]
+              if:
+                required: [force]
+                properties:
+                  force: {const: true}
+              then:
+                properties:
+                  kind: {const: VECTORIZE}
               properties:
-                kind: {type: string, enum: [PARSE, PUBLISH, MATCH, METADATA, VECTORIZE]}
-                force: {type: boolean, default: false, description: 仅用于 VECTORIZE，替换已有向量。}
+                kind: {type: string, enum: [PARSE, MATCH, METADATA, VECTORIZE]}
+                force: {type: boolean, default: false, description: 仅用于 VECTORIZE，替换已有向量。其他任务传 true 返回 400。}
                 paperIds:
                   type: array
                   description: 服务端将重复论文 ID 去重。
@@ -929,10 +938,11 @@ paths:
                 sourceId: {type: string}
                 yearFrom: {type: integer, minimum: 1000, maximum: 9999}
                 yearTo: {type: integer, minimum: 1000, maximum: 9999}
-              description: 匹配、解析和全文导入接受非空的 paperIds 或一个出版来源，二选一。仅按出版来源处理时可提供年份范围。METADATA 使用来源和可选年份。
+              description: 匹配、解析和向量化接受非空的 paperIds 或一个出版来源，二选一。仅按出版来源处理时可提供年份范围。METADATA 使用来源和可选年份。
       responses:
         '202': {$ref: '#/components/responses/Job'}
         '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
@@ -974,7 +984,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/JobId'}]
     post:
       operationId: retryJob
-      description: 重试原任务中所有符合条件的失败项。返回的新任务通过 retryOf 指向原任务。
+      description: 重试原任务中所有符合条件的失败项。返回的新任务通过 retryOf 指向原任务。PARSE 需要 JOB_READ 和 PDF_PARSE，成功时发布原任务对应修订的全文。历史 PUBLISH 的 canRetry 为 false，直接重试返回 409。
       responses:
         '202': {$ref: '#/components/responses/Job'}
         '400': {$ref: '#/components/responses/Error'}
@@ -1151,7 +1161,7 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
     post:
       operationId: submitCausalBatchReview
-      description: 需要 CAUSAL_EXTRACT。提交批次中待审核论文的最终因果主张，审核通过并确定入库。
+      description: 需要 CAUSAL_EXTRACT。提交批次中待审核论文的最终因果主张，审核通过并确定入库。发布前校验抽取时的全文来源，变化时返回 INPUT_CHANGED。
       parameters: [{name: batchId, in: path, required: true, schema: {type: string, format: uuid}}]
       requestBody:
         required: true
@@ -1215,7 +1225,7 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
     post:
       operationId: submitCausalRunReview
-      description: 需要 CAUSAL_EXTRACT。提交单篇审核后的因果主张并确定入库。
+      description: 需要 CAUSAL_EXTRACT。提交单篇审核后的因果主张并确定入库。发布前校验抽取时的全文来源，变化时返回 INPUT_CHANGED。
       parameters: [{name: runId, in: path, required: true, schema: {type: string, format: uuid}}]
       requestBody:
         required: true
@@ -1446,7 +1456,7 @@ components:
       description: |
         PAPER_READ 允许查阅论文书目、关联及出版来源。CONTENT_READ 允许读取原件、已发布全文及资源。
         PAPER_CSV_EXPORT 单独授权 CSV 下载。PAPER_WRITE 允许单篇导入、编辑、替换、归档恢复。ZIP 批量导入还需要 JOB_READ。
-        JOB_READ 允许读任务。PDF_PARSE、FULL_TEXT_IMPORT 分别允许提交或重试相应任务。
+        JOB_READ 允许读任务。PDF_PARSE 允许解析即发布。FULL_TEXT_IMPORT 允许向量化、对账和移除。
         OPENALEX_MANAGE 允许元数据导入、匹配和候选复核。
         CAUSAL_READ 允许查阅因果图谱、领域分析、论文因果主张及因果抽取批次。CAUSAL_EXTRACT 允许发起、取消、重试因果抽取与下载产物。
         CLIENT_ACCESS 允许访问客户端科研工作台（/api/client/**，详见 docs/openapi-client.yaml）。
@@ -1645,6 +1655,7 @@ components:
     PaperStatus:
       type: string
       enum: [UNPROCESSED, READY, PUBLISHED, FAILED, UNSUPPORTED]
+      description: READY 仅用于归档且仍有历史待发布内容的论文。旧 READY 筛选参数仍可使用。
     CausalStatus:
       type: string
       enum: [EXTRACTING, PENDING_REVIEW, EXTRACTED, EXTRACTED_NO_CAUSAL, FAILED, PREREQUISITE_MISSING, NOT_EXTRACTED]

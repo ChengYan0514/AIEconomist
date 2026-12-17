@@ -10,8 +10,7 @@ public record JobRequest(JobKind kind, List<String> paperIds, String sourceId, I
     }
 
     public JobRequest {
-        if (kind == null || kind == JobKind.ORIGINAL_IMPORT || kind == JobKind.VECTOR_SYNC) throw new IllegalArgumentException("请选择处理阶段");
-        if (force && kind != JobKind.VECTORIZE) throw new IllegalArgumentException("仅向量化任务支持强制重算");
+        validateSubmission(kind, force);
         List<String> ids = paperIds == null ? List.of() : paperIds;
         if (ids.stream().anyMatch(id -> id == null || id.isBlank() || id.length() > 255)) {
             throw new IllegalArgumentException("包含无效的论文 ID");
@@ -25,5 +24,11 @@ public record JobRequest(JobKind kind, List<String> paperIds, String sourceId, I
         if (sourceId == null && (yearFrom != null || yearTo != null)) {
             throw new IllegalArgumentException("按期刊处理时可指定年份范围");
         }
+    }
+
+    public static void validateSubmission(JobKind kind, boolean force) {
+        if (kind == JobKind.PUBLISH) throw new IllegalArgumentException("请提交 PARSE，使用解析即发布");
+        if (kind == null || kind == JobKind.ORIGINAL_IMPORT || kind == JobKind.VECTOR_SYNC) throw new IllegalArgumentException("请选择处理阶段");
+        if (force && kind != JobKind.VECTORIZE) throw new IllegalArgumentException("仅向量化任务支持强制重算");
     }
 }

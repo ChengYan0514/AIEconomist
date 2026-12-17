@@ -21,16 +21,17 @@ public final class JobRunner implements AutoCloseable {
     private final ScheduledExecutorService maintenance = Executors.newScheduledThreadPool(3);
     private final JobStore jobs;
     private final JobWorker worker;
+    private final java.util.function.BooleanSupplier parseCapacity;
     private final JobAudit audit;
     private final TransactionTemplate transactions;
 
-    public JobRunner(JobStore jobs, JobWorker worker, JobAudit audit, TransactionTemplate transactions, Duration parseTimeout) {
+    public JobRunner(JobStore jobs, JobWorker worker, JobAudit audit, TransactionTemplate transactions, Duration parseTimeout, java.util.function.BooleanSupplier parseCapacity) {
         this.jobs = jobs;
         this.worker = worker;
+        this.parseCapacity = parseCapacity;
         this.audit = audit;
         this.transactions = transactions;
         queues.put(JobKind.PARSE, new Queue(1, parseTimeout.plusMinutes(5)));
-        queues.put(JobKind.PUBLISH, new Queue(1, Duration.ofMinutes(10)));
         queues.put(JobKind.METADATA, new Queue(1, Duration.ofMinutes(20)));
         queues.put(JobKind.ORIGINAL_IMPORT, new Queue(16, Duration.ofMinutes(20)));
         queues.put(JobKind.MATCH, new Queue(32, Duration.ofMinutes(5)));
@@ -65,6 +66,7 @@ public final class JobRunner implements AutoCloseable {
 
     private void drain(JobKind kind, Queue queue) {
         while (!Thread.currentThread().isInterrupted()) {
+            if (kind == JobKind.PARSE && !parseCapacity.getAsBoolean()) return;
             long lease = Math.min(LEASE_SECONDS, queue.deadline.toSeconds());
             var batch = transactions.execute(status -> jobs.claim(kind, queue.slots, lease));
             if (batch == null || batch.isEmpty()) return;

@@ -55,7 +55,7 @@ class JobItemsHttpTest {
                         admin, null))
                 .andExpect(status().isOk());
         String interrupted = upload("Interrupted parsing", PDF);
-        String succeeded = upload("Successful parsing", PDF);
+        String succeeded = upload("Successful parsing", PDF.replace("1.4", "1.5"));
         String rejected = upload("Rejected by MinerU", PDF + "\n");
         String id = startParse(archived, interrupted, succeeded, rejected);
 

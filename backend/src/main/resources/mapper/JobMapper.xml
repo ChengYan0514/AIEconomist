@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.paperflow.adapters.persistence.JobMapper">
     <sql id="retryableInput">
-        (kind != 'ORIGINAL_IMPORT' OR input != '{}'::jsonb)
+        kind != 'PUBLISH' AND (kind != 'ORIGINAL_IMPORT' OR input != '{}'::jsonb)
     </sql>
     <sql id="summary">
         SELECT j.job_id, j.kind, j.username, j.retry_of, j.created_at, j.confirmed_at, j.scope::text AS scope,
@@ -112,15 +112,38 @@
     </update>
     <insert id="retryFailed">
         INSERT INTO v2_job_item (job_id, kind, sequence, target, paper_id, file_revision, record_version, input, state, result)
-        SELECT CAST(#{id} AS uuid), kind, sequence, target, paper_id, file_revision, record_version, input, 'QUEUED',
-               CASE WHEN kind = 'PARSE' THEN result END
-        FROM v2_job_item WHERE job_id = CAST(#{previous} AS uuid) AND state = 'FAILED'
+        SELECT CAST(#{id} AS uuid), i.kind, i.sequence, i.target, i.paper_id, i.file_revision, i.record_version,
+               <choose><when test="parse != null">CAST(#{input} AS jsonb)</when><otherwise>i.input</otherwise></choose>,
+               'QUEUED',
+               <choose>
+                   <when test="parse != null">
+                       CASE WHEN p.file_revision = i.file_revision
+                                  AND i.input->>'pipelineVersion' = #{parse.pipelineVersion}
+                                  AND p.original_sha256 = i.result->>'originalSha256'
+                                  AND #{parse.parserFingerprint} = i.result->>'parserFingerprint'
+                                  AND #{parse.serviceIdentity} = i.result->>'serviceIdentity'
+                            THEN i.result END
+                   </when>
+                   <otherwise>NULL</otherwise>
+               </choose>
+        FROM v2_job_item i LEFT JOIN v2_paper p ON p.paper_id = i.paper_id
+        WHERE i.job_id = CAST(#{previous} AS uuid) AND i.state = 'FAILED'
         AND <include refid="retryableInput"/>
     </insert>
+    <update id="deferParse">
+        UPDATE v2_job_item SET state = 'QUEUED', claim_until = NULL, available_at = clock_timestamp() + interval '2 seconds'
+        WHERE kind = 'PARSE' AND <include refid="runningLease"/>
+    </update>
+    <select id="parseCheckpoint" resultType="string">
+        SELECT result::text FROM v2_job_item
+        WHERE kind = 'PARSE' AND result->>'originalSha256' = #{hash}
+            AND result->>'parserFingerprint' = #{fingerprint} AND result->>'serviceIdentity' = #{service}
+            AND file_revision = #{revision}
+        ORDER BY finished_at DESC NULLS FIRST, job_id DESC LIMIT 1
+    </select>
     <sql id="executorKind">
         <choose>
             <when test="queue.name() == 'PARSE'">i.kind = 'PARSE'</when>
-            <when test="queue.name() == 'PUBLISH'">i.kind = 'PUBLISH'</when>
             <when test="queue.name() == 'METADATA'">i.kind = 'METADATA'</when>
             <when test="queue.name() == 'ORIGINAL_IMPORT'">i.kind = 'ORIGINAL_IMPORT'</when>
             <when test="queue.name() == 'MATCH'">i.kind = 'MATCH'</when>
@@ -130,10 +153,11 @@
     <select id="claim" resultType="com.paperflow.job.ClaimedJob" affectData="true" flushCache="true">
         WITH chosen AS (
             SELECT i.job_id, i.sequence, j.username, j.created_at FROM v2_job_item i JOIN v2_job j USING (job_id)
-            WHERE i.state = 'QUEUED' AND <include refid="executorKind"/>
+            WHERE i.state = 'QUEUED' AND (i.available_at IS NULL OR i.available_at &lt;= clock_timestamp())
+              AND <include refid="executorKind"/>
             ORDER BY j.created_at, i.sequence, i.job_id LIMIT #{limit} FOR UPDATE OF i SKIP LOCKED
         ), claimed AS (
-            UPDATE v2_job_item i SET state = 'RUNNING', claim_until = clock_timestamp() + #{seconds} * interval '1 second'
+            UPDATE v2_job_item i SET state = 'RUNNING', available_at = NULL, claim_until = clock_timestamp() + #{seconds} * interval '1 second'
             FROM chosen c WHERE i.job_id = c.job_id AND i.sequence = c.sequence
             RETURNING i.*, c.username, c.created_at
         )

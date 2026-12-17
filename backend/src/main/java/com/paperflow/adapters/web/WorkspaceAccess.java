@@ -90,10 +90,12 @@ public final class WorkspaceAccess {
 
     public void requireJob(AccountAccess access, JobKind kind, String action, String objectId) {
         if (kind == null) throw new IllegalArgumentException("缺少任务类型");
+        if (kind == JobKind.PARSE) require(access, JOB_READ);
         Permission permission = switch (kind) {
             case ORIGINAL_IMPORT -> PAPER_WRITE;
             case PARSE -> PDF_PARSE;
-            case PUBLISH, VECTORIZE, VECTOR_SYNC -> FULL_TEXT_IMPORT;
+            case VECTORIZE, VECTOR_SYNC -> FULL_TEXT_IMPORT;
+            case PUBLISH -> throw new IllegalArgumentException("请使用解析即发布");
             case MATCH, METADATA -> OPENALEX_MANAGE;
         };
         if (!access.permissions().contains(permission)) throw denied(access, permission, action, "JOB", objectId);

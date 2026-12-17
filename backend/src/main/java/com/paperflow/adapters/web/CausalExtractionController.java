@@ -2,6 +2,7 @@ package com.paperflow.adapters.web;
 
 import com.paperflow.causal.extraction.CausalExtractionModels.*;
 import com.paperflow.causal.extraction.CausalExtractionService;
+import com.paperflow.causal.extraction.CausalReviewService;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
@@ -18,9 +19,11 @@ import java.util.UUID;
 @RequestMapping("/api/causal")
 public class CausalExtractionController {
     private final CausalExtractionService service;
+    private final CausalReviewService reviews;
 
-    public CausalExtractionController(CausalExtractionService service) {
+    public CausalExtractionController(CausalExtractionService service, CausalReviewService reviews) {
         this.service = service;
+        this.reviews = reviews;
     }
 
     @PostMapping("/extractions/estimate")
@@ -70,7 +73,7 @@ public class CausalExtractionController {
 
     @GetMapping("/extractions/{batchId}/review")
     List<RunReviewDraft> getBatchReview(@PathVariable UUID batchId) {
-        return service.getBatchReviewDrafts(batchId);
+        return reviews.getBatchReviewDrafts(batchId);
     }
 
     @PostMapping("/extractions/{batchId}/review")
@@ -79,13 +82,13 @@ public class CausalExtractionController {
             @RequestBody SubmitBatchReviewRequest request,
             Principal actor
     ) {
-        service.submitBatchReview(actor.getName(), batchId, request == null ? List.of() : request.runs());
+        reviews.submitBatchReview(actor.getName(), batchId, request == null ? List.of() : request.runs());
         return Map.of("batchId", batchId, "status", "SUBMITTED");
     }
 
     @GetMapping("/runs/{runId}/review")
     RunReviewDraft getRunReview(@PathVariable UUID runId) {
-        return service.getRunReviewDraft(runId);
+        return reviews.getRunReviewDraft(runId);
     }
 
     @PostMapping("/runs/{runId}/review")
@@ -94,13 +97,13 @@ public class CausalExtractionController {
             @RequestBody SubmitRunReviewRequest request,
             Principal actor
     ) {
-        service.submitRunReview(actor.getName(), runId, request == null ? List.of() : request.claims());
+        reviews.submitRunReview(actor.getName(), runId, request == null ? List.of() : request.claims());
         return Map.of("runId", runId, "status", "PUBLISHED");
     }
 
     @DeleteMapping("/runs/{runId}/review")
     Map<String, Object> dismissRunReview(@PathVariable UUID runId, Principal actor) {
-        service.dismissRunReview(actor.getName(), runId);
+        reviews.dismissRunReview(actor.getName(), runId);
         return Map.of("runId", runId, "status", "CANCELLED");
     }
 

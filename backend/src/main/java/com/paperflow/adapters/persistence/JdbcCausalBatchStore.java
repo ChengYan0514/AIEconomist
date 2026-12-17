@@ -31,7 +31,22 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
     }
 
     @Override public List<TargetCandidate> resolveTargets(TargetSpec target, int limitPlusOne) { return targets.resolveTargets(target, limitPlusOne); }
-    @Override public List<BlockExportRow> loadPublishedBlocks(String paperId) { return targets.loadPublishedBlocks(paperId); }
+    @Override public PublishedBlocks loadPublishedBlocks(String paperId) { return targets.loadPublishedBlocks(paperId); }
+    @Override public void lockPublication(String paperId, UUID runId) {
+        jdbc.queryForList("SELECT paper_id FROM v2_paper WHERE paper_id = ? FOR UPDATE", String.class, paperId);
+        jdbc.queryForList("SELECT run_id FROM v2_causal_run WHERE run_id = ? FOR UPDATE", UUID.class, runId);
+    }
+
+    @Override public boolean publishedAfterBatchStarted(UUID runId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM v2_causal_run r JOIN v2_causal_batch b USING (batch_id)
+                    JOIN v2_audit_event e ON e.object_id = r.paper_id
+                    WHERE r.run_id = ? AND e.object_type = 'PAPER' AND e.action = 'PAPER_PUBLISH'
+                      AND e.outcome = 'SUCCEEDED' AND e.occurred_at >= b.created_at)
+                """, Boolean.class, runId));
+    }
+
     @Override public boolean isPaperEligible(String paperId, String workId, String sourceId) { return targets.isPaperEligible(paperId, workId, sourceId); }
     @Override public CausalBatchView findBatchView(UUID batchId) { return query.findBatchView(batchId); }
     @Override public List<CausalBatchView> listBatchViews(int offset, int size) { return query.listBatchViews(offset, size); }

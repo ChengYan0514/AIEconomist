@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.adapters.files.FileStorage;
 import com.paperflow.adapters.files.MineruContent;
 import com.paperflow.adapters.files.MineruTasks;
+import com.paperflow.adapters.files.MineruDeployment;
+import com.paperflow.adapters.files.ParseDirectories;
 import com.paperflow.adapters.files.ZipOriginalArchive;
 import com.paperflow.adapters.persistence.JournalMapper;
 import com.paperflow.adapters.persistence.PaperMapper;
@@ -12,10 +14,8 @@ import com.paperflow.adapters.persistence.RemoteCausalPaperStore;
 import com.paperflow.adapters.web.AuditAttempt;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.causal.graph.CausalFactReader;
-import com.paperflow.fulltext.FullTextService;
-import com.paperflow.fulltext.FullTextStore;
-import com.paperflow.fulltext.ParsedContent;
-import com.paperflow.fulltext.PdfParser;
+import com.paperflow.fulltext.*;
+import com.paperflow.job.ParseJobs;
 import com.paperflow.job.JobAudit;
 import com.paperflow.job.JobJson;
 import com.paperflow.job.JobService;
@@ -70,8 +70,9 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    PdfParser pdfParser(FileStorage files, ObjectMapper json, com.paperflow.settings.ServiceSettingsService settings) {
-        return new MineruTasks(files, json, () -> settings.current().mineru());
+    PdfParser pdfParser(FileStorage files, ObjectMapper json, com.paperflow.settings.ServiceSettingsService settings,
+                        WorkspaceProperties config, @Value("${paperflow.mineru-deployment-version}") String version) {
+        return new MineruTasks(files, json, () -> settings.current().mineru(), new MineruDeployment(config.mineruUrl(), version));
     }
 
     @Bean
@@ -80,9 +81,41 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    FullTextService fullTextService(PaperService papers, FullTextStore store, PdfParser parser,
-                                    ParsedContent content, TransactionTemplate transactions) {
-        return new FullTextService(papers, store, parser, content, transactions);
+    FullTextService fullTextService(FullTextStore store) {
+        return new FullTextService(store);
+    }
+
+    @Bean
+    ParseStorage parseStorage(FileStorage files, ObjectMapper json) {
+        return new ParseDirectories(files, json);
+    }
+
+    @Bean
+    ParseCache parseCache(FullTextStore store) {
+        return new ParseCache(store);
+    }
+
+    @Bean
+    ParsePublication parsePublication(PaperService papers, FullTextStore store) {
+        return new ParsePublication(papers, store);
+    }
+
+    @Bean
+    AtomicParse atomicParse(PaperService papers, FullTextStore store, PdfParser parser, ParsedContent content,
+                            ParseStorage storage, ParseCache cache, ParsePublication publication, TransactionTemplate transactions) {
+        return new AtomicParse(papers, store, parser, content, storage, cache, publication, transactions);
+    }
+
+    @Bean
+    ParseJobs parseJobs(JobStore jobs, JobJson json, PdfParser parser, AtomicParse atomic, TransactionTemplate transactions, JobAudit audit) {
+        return new ParseJobs(jobs, json, parser, atomic, transactions, audit);
+    }
+
+    @Bean
+    ReadyMigration readyMigration(PaperService papers, FullTextStore store, ParsedContent content, ParseStorage storage,
+                                  ParsePublication publication, TransactionTemplate transactions, AuditLog audit,
+                                  com.paperflow.account.Accounts accounts) {
+        return new ReadyMigration(papers, store, content, storage, publication, transactions, audit, accounts);
     }
 
     @Bean
@@ -112,8 +145,8 @@ class WorkspaceConfiguration {
 
     @Bean
     JobService jobService(JobStore jobs, PaperService papers, JobJson json, TransactionTemplate transactions,
-                          JobAudit audit, JobNotifications notifications) {
-        return new JobService(jobs, papers, json, transactions, audit, notifications);
+                          JobAudit audit, JobNotifications notifications, ParseJobs parsing) {
+        return new JobService(jobs, papers, json, transactions, audit, notifications, parsing);
     }
 
     @Bean
@@ -122,21 +155,25 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    JobWorker jobWorker(JobStore jobs, JobJson json, OriginalImports originals, FullTextService text,
+    JobWorker jobWorker(JobStore jobs, JobJson json, OriginalImports originals, ParseJobs parsing,
                         OpenAlexService openAlex, TransactionTemplate transactions, JobAudit audit) {
-        return new JobWorker(jobs, json, originals, text, openAlex, transactions, audit);
+        return new JobWorker(jobs, json, originals, parsing, openAlex, transactions, audit);
     }
 
     @Bean
     JobRunner jobRunner(JobStore jobs, JobWorker worker, JobAudit audit, TransactionTemplate transactions,
-                        WorkspaceProperties config) {
-        return new JobRunner(jobs, worker, audit, transactions, config.mineruTimeout());
+                        WorkspaceProperties config, ParseStorage storage) {
+        return new JobRunner(jobs, worker, audit, transactions, config.mineruTimeout(), storage::canStage);
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "paperflow.ready-migration", havingValue = "false", matchIfMissing = true)
     ApplicationListener<ApplicationReadyEvent> startJobs(JobRunner runner, OriginalImports originals,
-                                                          @Value("${paperflow.job-fallback-delay}") long delay) {
-        return event -> runner.start(delay, originals::cleanup);
+                                                          @Value("${paperflow.job-fallback-delay}") long delay, ParseStorage storage, FullTextStore text) {
+        return event -> runner.start(delay, () -> {
+            originals.cleanup();
+            storage.clean(text::referencesDirectory);
+        });
     }
 
     @Bean

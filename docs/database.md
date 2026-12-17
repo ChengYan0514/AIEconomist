@@ -11,7 +11,7 @@
 | 因果事实与发布控制表 | 默认同 `widi_chengyan` schema | 遵循 [ADR 0002](adr/0002-causal-fact-write-boundary.md) 原地共享读写，可通过 `CAUSAL_DB_*`（或 `PAPERFLOW_CAUSAL_JDBC_URL`）覆盖为独立数据源。表结构由独立脚本按 schema owner 维护，应用运行时不执行 DDL。 |
 | OpenAlex 快照 | 同一数据库的 `dataset_20241125` schema | SQL 显式带 schema 名执行只读 `SELECT`。`PAPERFLOW_OPENALEX_SCHEMA` 优先于 `OPENALEX_DB_SCHEMA`，配置校验 schema 名为小写 PostgreSQL 标识符。 |
 
-v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` 增加审计事件表；`V3` 扩展用户资料、角色与凭据版本；`V4` 引入内置与自定义角色表及外键；`V5` 增加论文处理记录索引；`V6` 扩展因果权限并新增因果抽取控制表与预聚合读模型；`V7` 按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md) 将历史论文全量收口至 `v2_paper`、改指 `block`/`text_file` 外键、原地复用 `work*` 4 表并移除 `v2_openalex_work`、`v2_openalex_work_topic` 与 `source` 表；`V8` 按 [ADR 0005](adr/0005-client-host-and-external-capability-engines.md) 扩展 `RESEARCHER` 内置角色与 `CLIENT_ACCESS` 权限，并建立客户端引文标注任务与事件表；`V9`–`V12` 补充因果审核状态、运行时配置与期刊/因果索引；`V13` 允许历史论文的 `v2_paper.updated_at` 为空并将 `V7` 回填的无原始时间戳未改写记录还原为 `NULL`；`V14` 新增论文向量表并扩展处理任务类型。[V1 迁移](../backend/src/main/resources/db/migration/V1__paperflow_v2.sql) · [V6 迁移](../backend/src/main/resources/db/migration/V6__causal_workspace.sql) · [V7 迁移](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [V8 迁移](../backend/src/main/resources/db/migration/V8__client_workspace.sql) · [V13 迁移](../backend/src/main/resources/db/migration/V13__restore_legacy_paper_timestamps.sql) · [因果库 DDL](../backend/src/main/resources/db/causal/V1__causal_facts_and_receipts.sql)
+v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` 增加审计事件表；`V3` 扩展用户资料、角色与凭据版本；`V4` 引入内置与自定义角色表及外键；`V5` 增加论文处理记录索引；`V6` 扩展因果权限并新增因果抽取控制表与预聚合读模型；`V7` 按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md) 将历史论文全量收口至 `v2_paper`、改指 `block`/`text_file` 外键、原地复用 `work*` 4 表并移除 `v2_openalex_work`、`v2_openalex_work_topic` 与 `source` 表；`V8` 按 [ADR 0005](adr/0005-client-host-and-external-capability-engines.md) 扩展 `RESEARCHER` 内置角色与 `CLIENT_ACCESS` 权限，并建立客户端引文标注任务与事件表；`V9`–`V12` 补充因果审核状态、运行时配置与期刊/因果索引；`V13` 允许历史论文的 `v2_paper.updated_at` 为空并将 `V7` 回填的无原始时间戳未改写记录还原为 `NULL`；`V14` 新增论文向量表并扩展处理任务类型。`V15` 增加读查询索引。`V16` 增加 ZIP 归档归属和主题修订。`V17` 增加原件哈希、解析缓存和延迟领取。[V1 迁移](../backend/src/main/resources/db/migration/V1__paperflow_v2.sql) · [V6 迁移](../backend/src/main/resources/db/migration/V6__causal_workspace.sql) · [V7 迁移](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [V8 迁移](../backend/src/main/resources/db/migration/V8__client_workspace.sql) · [V13 迁移](../backend/src/main/resources/db/migration/V13__restore_legacy_paper_timestamps.sql) · [因果库 DDL](../backend/src/main/resources/db/causal/V1__causal_facts_and_receipts.sql)
 
 ## 当前数据库对象总览
 
@@ -281,15 +281,15 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 
 | 优先级 | 状态 | 判定条件 |
 | --- | --- | --- |
+| 0 | `READY` | 已归档且有待迁移的新版产物，或没有发布指针的历史 READY。 |
 | 1 | `PUBLISHED` | `published_parse_id IS NOT NULL`，或 `file_revision = 0 AND legacy_status = 'PUBLISHED'`。 |
-| 2 | `READY` | `latest_parse_id IS NOT NULL`，或 `file_revision = 0 AND legacy_status = 'READY'`。 |
-| 3 | `FAILED` | 当前修订存在失败的 `PARSE` / `PUBLISH` 任务项，或 `file_revision = 0 AND legacy_status = 'FAILED'`。 |
+| 3 | `FAILED` | 当前修订存在失败的 `PARSE` / `PUBLISH` 任务项，历史失败或尚未完成发布迁移，且当前没有可用发布。 |
 | 4 | `UNSUPPORTED` | `file_revision = 0 AND legacy_status = 'UNSUPPORTED'`，或原件格式非 `PDF`。 |
 | 5 | `UNPROCESSED` | 以上均未命中。 |
 
-- **修订语义**：仅替换原件时递增 `file_revision` 并清空两个解析指针；同一原件重新解析仅更新 `latest_parse_id`，原有 `published_parse_id` 全文在新版本发布前保持可读。
+- **修订语义**：仅替换原件时递增 `file_revision` 并清空两个解析指针；解析成功时同时更新两个指针。旧全文在当前修订的新版本发布前保持可读。
 
-[V7 视图定义](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [论文服务](../backend/src/main/java/com/paperflow/paper/manage/PaperService.java) · [全文服务](../backend/src/main/java/com/paperflow/fulltext/FullTextService.java)
+[V17 视图定义](../backend/src/main/resources/db/migration/V17__atomic_parse_publish_and_cache.sql) · [V7 视图定义](../backend/src/main/resources/db/migration/V7__consolidate_papers_and_openalex.sql) · [论文服务](../backend/src/main/java/com/paperflow/paper/manage/PaperService.java) · [全文服务](../backend/src/main/java/com/paperflow/fulltext/FullTextService.java)
 
 ## OpenAlex 本地作品库（原地读写）
 
@@ -359,3 +359,10 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `topics` | `id`、`display_name`、`field_display_name`、`subfield_display_name`、`domain_display_name` | 同步作品主题与学科层级信息写入 `work_topic`。 |
 
 快照导入在限时的只读事务中按来源流式读取去重后的作品 ID，包含非主位置。每批最多 500 条作品，依次写入 `work`、`work_source`、`work_author` 与 `work_topic`。[来源校验](../backend/src/main/resources/mapper/PaperMapper.xml) · [快照查询](../backend/src/main/resources/mapper/OpenAlexMapper.xml) · [快照测试结构](../backend/src/test/resources/snapshot.sql)
+
+## V17 解析缓存
+
+`v2_paper.original_sha256` 在写原件时登记。历史原件按修订和路径条件回填。产物可登记原件哈希、解析配置指纹及清单哈希，均为小写十六进制 SHA-256。
+
+`v2_parse_cache` 以原件哈希及解析配置指纹为主键。执行期间保存 UUID 所有者和租约时间。完成后保存产物 ID，由复合外键验证来源键。产物和论文的既有复合外键继续保证归属和修订一致。
+等待其他执行者完成同一缓存键时，解析任务项通过 `v2_job_item.available_at` 延迟重新领取，等待期间释放任务租约。

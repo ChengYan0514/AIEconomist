@@ -2,18 +2,94 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.paperflow.adapters.persistence.FullTextMapper">
     <select id="artifact" resultType="com.paperflow.fulltext.ParseArtifact">
-        SELECT * FROM v2_parse_artifact WHERE parse_id = CAST(#{id} AS uuid)
+        SELECT parse_id, paper_id, file_revision, legacy, storage_path, content_path, markdown_path,
+               original_sha256, parser_fingerprint, manifest_sha256 FROM v2_parse_artifact WHERE parse_id = CAST(#{id} AS uuid)
     </select>
     <select id="legacyContent" resultType="string">
         SELECT file_path FROM text_file WHERE file_id = #{paperId} AND file_type = 'JSON'
     </select>
     <insert id="addArtifact">
-        INSERT INTO v2_parse_artifact (parse_id, paper_id, file_revision, legacy, storage_path, content_path, markdown_path)
-        VALUES (CAST(#{parseId} AS uuid), #{paperId}, #{fileRevision}, #{legacy}, #{storagePath}, #{contentPath}, #{markdownPath})
+        INSERT INTO v2_parse_artifact (parse_id, paper_id, file_revision, legacy, storage_path, content_path, markdown_path,
+                                       original_sha256, parser_fingerprint, manifest_sha256)
+        VALUES (CAST(#{parseId} AS uuid), #{paperId}, #{fileRevision}, #{legacy}, #{storagePath}, #{contentPath}, #{markdownPath},
+                #{originalSha256}, #{parserFingerprint}, #{manifestSha256})
     </insert>
-    <update id="markParsed">
-        UPDATE v2_paper SET latest_parse_id = CAST(#{parseId} AS uuid), updated_at = now() WHERE paper_id = #{paperId}
+    <select id="originalSha256" resultType="string" flushCache="true">
+        SELECT original_sha256 FROM v2_paper WHERE paper_id = #{paperId}
+    </select>
+    <update id="backfillSha256">
+        UPDATE v2_paper SET original_sha256 = #{sha256}
+        WHERE paper_id = #{paperId} AND file_revision = #{revision} AND original_path = #{path}
+          AND original_sha256 IS NULL
     </update>
+    <sql id="cacheKey">
+        original_sha256 = #{key.originalSha256} AND parser_fingerprint = #{key.parserFingerprint}
+    </sql>
+    <sql id="owner">
+        <include refid="cacheKey"/> AND owner_token = CAST(#{owner} AS uuid)
+    </sql>
+    <select id="takeCache" resultType="boolean" affectData="true" flushCache="true">
+        WITH current_lease AS MATERIALIZED (
+            SELECT lease_until FROM v2_parse_cache WHERE <include refid="cacheKey"/>
+        ), inserted AS (
+            INSERT INTO v2_parse_cache (original_sha256, parser_fingerprint, owner_token, lease_until)
+            SELECT #{key.originalSha256}, #{key.parserFingerprint}, CAST(#{owner} AS uuid), clock_timestamp() + interval '90 seconds'
+            WHERE NOT EXISTS (SELECT 1 FROM current_lease)
+            ON CONFLICT DO NOTHING
+            RETURNING 1
+        ), expired AS MATERIALIZED (
+            SELECT original_sha256, parser_fingerprint FROM v2_parse_cache
+            WHERE EXISTS (SELECT 1 FROM current_lease WHERE lease_until &lt;= clock_timestamp())
+              AND <include refid="cacheKey"/> AND lease_until &lt;= clock_timestamp()
+            FOR UPDATE SKIP LOCKED
+        ), taken AS (
+            UPDATE v2_parse_cache c SET owner_token = CAST(#{owner} AS uuid), lease_until = clock_timestamp() + interval '90 seconds'
+            FROM expired e WHERE c.original_sha256 = e.original_sha256 AND c.parser_fingerprint = e.parser_fingerprint
+            RETURNING 1
+        )
+        SELECT EXISTS (SELECT 1 FROM inserted UNION ALL SELECT 1 FROM taken)
+    </select>
+    <select id="cachedArtifact" resultType="java.util.UUID" flushCache="true">
+        SELECT parse_id FROM v2_parse_cache WHERE original_sha256 = #{originalSha256} AND parser_fingerprint = #{parserFingerprint}
+    </select>
+    <update id="renewCache">
+        UPDATE v2_parse_cache SET lease_until = clock_timestamp() + interval '90 seconds'
+        WHERE <include refid="owner"/> AND lease_until &gt; clock_timestamp()
+    </update>
+    <select id="lockCache" resultType="boolean" flushCache="true">
+        WITH locked AS MATERIALIZED (
+            SELECT lease_until FROM v2_parse_cache WHERE <include refid="owner"/> FOR UPDATE
+        )
+        SELECT EXISTS (SELECT 1 FROM locked WHERE lease_until &gt; clock_timestamp())
+    </select>
+    <update id="completeCache">
+        UPDATE v2_parse_cache SET parse_id = CAST(#{parseId} AS uuid), owner_token = NULL, lease_until = NULL
+        WHERE <include refid="owner"/> AND lease_until &gt; clock_timestamp()
+    </update>
+    <delete id="releaseCache">
+        DELETE FROM v2_parse_cache WHERE <include refid="owner"/>
+    </delete>
+    <insert id="copyBlocks">
+        INSERT INTO v2_content_block (parse_id, sequence, block_type, body, page, image_path, attributes)
+        SELECT CAST(#{to} AS uuid), sequence, block_type, body, page, image_path, attributes
+        FROM v2_content_block WHERE parse_id = CAST(#{from} AS uuid)
+    </insert>
+    <select id="referencesDirectory" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM v2_parse_artifact
+          WHERE storage_path = #{path}
+             OR content_path LIKE #{path} || '/%'
+             OR markdown_path LIKE #{path} || '/%')
+    </select>
+    <select id="migrationTargets" resultType="string">
+        SELECT paper_id FROM v2_paper WHERE paper_id &gt; #{after} AND (
+            (latest_parse_id IS NOT NULL AND latest_parse_id IS DISTINCT FROM published_parse_id)
+            OR (file_revision = 0 AND legacy_status = 'READY' AND published_parse_id IS NULL))
+        ORDER BY paper_id LIMIT #{limit}
+    </select>
+    <select id="legacyReady" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM v2_paper WHERE paper_id = #{paperId}
+            AND file_revision = 0 AND legacy_status = 'READY' AND published_parse_id IS NULL)
+    </select>
     <insert id="addBlocks">
         INSERT INTO v2_content_block (parse_id, sequence, block_type, body, page, image_path, attributes)
         VALUES <foreach collection="blocks" item="b" separator=",">
@@ -21,9 +97,17 @@
         </foreach>
     </insert>
     <update id="markPublished">
-        UPDATE v2_paper SET published_parse_id = CAST(#{parseId} AS uuid), updated_at = now() WHERE paper_id = #{paperId}
+        UPDATE v2_paper SET published_parse_id = CAST(#{parseId} AS uuid),
+                            latest_parse_id = CAST(#{parseId} AS uuid), updated_at = now() WHERE paper_id = #{paperId}
     </update>
     <sql id="blockFields">sequence, block_type AS type, body AS text, page, image_path, attributes::text</sql>
+    <select id="storedBlocks" resultType="com.paperflow.fulltext.ContentBlock">
+        SELECT <include refid="blockFields"/> FROM v2_content_block
+        WHERE parse_id = CAST(#{parseId} AS uuid) ORDER BY sequence LIMIT 50001
+    </select>
+    <select id="countStoredBlocks" resultType="long">
+        SELECT count(*) FROM v2_content_block WHERE parse_id = CAST(#{parseId} AS uuid)
+    </select>
     <select id="blocks" resultType="com.paperflow.fulltext.ContentBlock">
         SELECT <include refid="blockFields"/> FROM v2_content_block
         WHERE parse_id = CAST(#{parseId} AS uuid) AND block_type != 'discarded'

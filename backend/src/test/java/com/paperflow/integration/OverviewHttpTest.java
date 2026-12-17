@@ -43,8 +43,9 @@ class OverviewHttpTest {
         seedCurrentPapers();
         var admin = new WorkspaceHttp(mvc, json).login("integration", "workspace-test-password");
         assertCountAndExport(admin, "UNPROCESSED", "legacy-unprocessed", "a".repeat(64));
-        assertCountAndExport(admin, "READY", "legacy-ready", "b".repeat(64));
-        assertCountAndExport(admin, "FAILED", "legacy-failed", "c".repeat(64));
+        mvc.perform(get("/api/papers").session(admin).param("status", "READY").param("archived", "false"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        assertCountAndExport(admin, "FAILED", "legacy-ready", "b".repeat(64), "legacy-failed", "c".repeat(64));
         assertCountAndExport(admin, "PUBLISHED", "legacy-001", "d".repeat(64));
         assertArchived(admin, "UNPROCESSED", "e".repeat(64));
         assertArchived(admin, "PUBLISHED", "legacy-archived");
@@ -82,11 +83,11 @@ class OverviewHttpTest {
         assertThat(csv.getResponse().getContentAsString(StandardCharsets.UTF_8).lines()).hasSize(1);
     }
 
-    private void assertCountAndExport(MockHttpSession admin, String paperStatus, String legacyId, String currentId)
+    private void assertCountAndExport(MockHttpSession admin, String paperStatus, String... ids)
             throws Exception {
         mvc.perform(get("/api/papers").session(admin)
                         .param("status", paperStatus).param("archived", "false").param("size", "1"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(ids.length))
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].status").value(paperStatus));
         var export = mvc.perform(get("/api/papers/export").session(admin)
@@ -94,7 +95,7 @@ class OverviewHttpTest {
                 .andExpect(request().asyncStarted()).andReturn();
         var csv = mvc.perform(asyncDispatch(export)).andExpect(status().isOk()).andReturn();
         assertThat(csv.getResponse().getContentAsString(StandardCharsets.UTF_8).lines()
-                .skip(1).map(row -> row.split(",", 2)[0])).containsExactlyInAnyOrder(legacyId, currentId);
+                .skip(1).map(row -> row.split(",", 2)[0])).containsExactlyInAnyOrder(ids);
     }
 
     private void assertArchived(MockHttpSession admin, String paperStatus, String id) throws Exception {

@@ -4,7 +4,7 @@
     <sql id="paperStatusExpr">
         CASE
             WHEN v.published_parse_id IS NOT NULL OR (v.file_revision = 0 AND v.legacy_status = 'PUBLISHED') THEN 'PUBLISHED'
-            WHEN v.latest_parse_id IS NOT NULL OR (v.file_revision = 0 AND v.legacy_status = 'READY') THEN 'READY'
+            WHEN v.latest_parse_id IS NOT NULL OR (v.file_revision = 0 AND v.legacy_status = 'READY') THEN 'FAILED'
             WHEN fj.paper_id IS NOT NULL OR (v.file_revision = 0 AND v.legacy_status = 'FAILED') THEN 'FAILED'
             WHEN (v.file_revision = 0 AND v.legacy_status = 'UNSUPPORTED') OR v.original_type &lt;&gt; 'PDF' THEN 'UNSUPPORTED'
             ELSE 'UNPROCESSED'

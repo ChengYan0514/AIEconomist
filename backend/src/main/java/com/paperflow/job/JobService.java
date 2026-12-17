@@ -4,7 +4,6 @@ import com.paperflow.original.ImportRow;
 import com.paperflow.paper.manage.PaperService;
 import com.paperflow.paper.manage.PaperJobTarget;
 import com.paperflow.paper.model.PaperNotFound;
-import com.paperflow.paper.model.PaperStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
@@ -22,15 +21,17 @@ public final class JobService {
     private final TransactionTemplate transactions;
     private final JobAudit audit;
     private final JobNotifications notifications;
+    private final ParseJobs parsing;
 
     public JobService(JobStore jobs, PaperService papers, JobJson json, TransactionTemplate transactions, JobAudit audit,
-                      JobNotifications notifications) {
+                      JobNotifications notifications, ParseJobs parsing) {
         this.jobs = jobs;
         this.papers = papers;
         this.json = json;
         this.transactions = transactions;
         this.audit = audit;
         this.notifications = notifications;
+        this.parsing = parsing;
     }
 
     public JobSummary start(JobRequest request, String username) {
@@ -78,15 +79,21 @@ public final class JobService {
     public JobSummary retry(UUID previous, String username) {
         return transactions.execute(status -> {
             JobSummary old = get(previous);
+            if (old.kind() == JobKind.PUBLISH) throw historicalPublish();
             if (!old.finishedWithFailures()) {
                 throw new JobConflict("只有已完成任务的失败项可重试");
             }
             UUID id = UUID.randomUUID();
             jobs.create(id, old.kind(), username, old.scope(), previous);
             if (old.kind() == JobKind.ORIGINAL_IMPORT) jobs.confirm(id);
-            if (jobs.retryFailed(id, previous) == 0) throw new JobConflict("预检失败项需要修正后重新上传");
+            var input = old.kind() == JobKind.PARSE ? parsing.input() : null;
+            if (jobs.retryFailed(id, previous, input, input == null ? null : json.write(input)) == 0) throw new JobConflict("预检失败项需要修正后重新上传");
             return submitted(username, "JOB_RETRY", id, List.of());
         });
+    }
+
+    public static JobConflict historicalPublish() {
+        return new JobConflict("历史发布任务不能重试，请使用解析即发布");
     }
 
     private JobSummary submitted(String actor, String action, UUID id, List<JobItem> inputs) {
@@ -144,10 +151,11 @@ public final class JobService {
         if (ids.isEmpty()) ids = targets.stream().map(PaperJobTarget::paperId).toList();
         var byId = targets.stream().collect(Collectors.toMap(PaperJobTarget::paperId, target -> target));
         var result = new ArrayList<JobItem>(ids.size());
+        String parseInput = request.kind() == JobKind.PARSE ? json.write(parsing.input()) : "{}";
         for (String paperId : ids) {
             var paper = byId.get(paperId);
             if (paper == null) throw new PaperNotFound();
-            result.add(paperItem(id, request.kind(), result.size() + 1, paper, request.force()));
+            result.add(paperItem(id, request.kind(), result.size() + 1, paper, request.force(), parseInput));
         }
         return result;
     }
@@ -156,10 +164,9 @@ public final class JobService {
         return new JobConflict("每次最多处理 10000 篇，请缩小范围");
     }
 
-    private JobItem paperItem(UUID id, JobKind kind, int sequence, PaperJobTarget paper, boolean force) {
+    private JobItem paperItem(UUID id, JobKind kind, int sequence, PaperJobTarget paper, boolean force, String parseInput) {
         String skip = kind == JobKind.VECTORIZE ? null : skipped(kind, paper);
-        String input = kind == JobKind.PUBLISH && paper.latestParseId() != null
-                ? json.write(Map.of("parseId", paper.latestParseId())) : "{}";
+        String input = parseInput;
         if (kind == JobKind.VECTORIZE) input = json.write(Map.of("force", force));
         return new JobItem(id, kind, sequence, paper.title() == null ? paper.paperId() : paper.title(), paper.paperId(),
                 paper.revision(), paper.version(), input, skip == null ? "QUEUED" : "SKIPPED", skip, null);
@@ -169,9 +176,6 @@ public final class JobService {
         if (paper.archived()) return "论文已归档";
         if (kind == JobKind.PARSE && !"PDF".equals(paper.originalType())) return "当前原件格式暂不支持解析";
         if (kind == JobKind.MATCH && paper.matchedWorkId() != null) return "已有关联";
-        if (kind == JobKind.PUBLISH && paper.latestParseId() == null && paper.status() != PaperStatus.READY) {
-            return paper.status() == PaperStatus.PUBLISHED ? "已有发布全文" : "请先生成解析产物";
-        }
         return null;
     }
 

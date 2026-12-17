@@ -52,7 +52,7 @@ class JobSchedulingTest {
     @Test
     void claimsFreeSlotsInOrderWithoutWaitingForAnotherExecutorTransaction() throws Exception {
         UUID parse = queued(JobKind.PARSE, List.of("first", "second", "third"), "{}");
-        UUID publish = queued(JobKind.PUBLISH, List.of("first"), "{}");
+        queued(JobKind.PUBLISH, List.of("first"), "{}");
         var locked = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var workers = Executors.newFixedThreadPool(2);
@@ -66,7 +66,8 @@ class JobSchedulingTest {
             waitFor(locked);
             var second = workers.submit(() -> tx.execute(status -> jobs.claim(JobKind.PARSE, 2, 90)));
             assertThat(second.get(4, TimeUnit.SECONDS)).extracting(row -> row.sequence()).containsExactly(2, 3);
-            assertThat(tx.execute(status -> jobs.claim(JobKind.PUBLISH, 1, 90)).get(0).jobId()).isEqualTo(publish);
+            var historical = tx.execute(status -> jobs.claim(JobKind.PUBLISH, 1, 90));
+            assertThat(historical).isEmpty();
             release.countDown();
             var claimed = first.get(4, TimeUnit.SECONDS).get(0);
             assertThat(claimed.jobId()).isEqualTo(parse);
@@ -80,7 +81,7 @@ class JobSchedulingTest {
 
     @Test
     void fallbackPicksUpACommitThatDidNotNotifyTheExecutor() throws Exception {
-        try (var fallback = new JobRunner(jobs, worker, audit, tx, Duration.ofSeconds(5))) {
+        try (var fallback = new JobRunner(jobs, worker, audit, tx, Duration.ofSeconds(5), () -> true)) {
             fallback.start(50, () -> {});
             // Wait for empty startup scans before inserting directly through the persistence port.
             Thread.sleep(150);

@@ -106,6 +106,7 @@ class VectorConfiguration {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "paperflow.ready-migration", havingValue = "false", matchIfMissing = true)
     ApplicationListener<ApplicationReadyEvent> vectorSchedule(VectorJobWorker worker,
                                                                @Value("${paperflow.job-delay:1000}") long delay) {
         return event -> worker.start(delay);

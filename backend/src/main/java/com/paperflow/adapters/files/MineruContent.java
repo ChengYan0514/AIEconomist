@@ -1,5 +1,7 @@
 package com.paperflow.adapters.files;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.fulltext.ContentBlock;
@@ -28,44 +30,70 @@ public final class MineruContent implements ParsedContent {
     public List<ContentBlock> read(ParseArtifact artifact) throws IOException {
         Path path = files.read(artifact.contentPath());
         if (Files.size(path) > MAX_JSON_BYTES) throw new IOException("解析 JSON 超过 32 MiB");
-        JsonNode root = json.readTree(path.toFile());
-        if (root != null && root.has("pages")) return structured(root);
-        JsonNode items = root;
-        if (root != null && root.isObject()) {
-            for (String name : List.of("content_list", "content", "blocks", "items")) {
-                if (root.path(name).isArray()) { items = root.get(name); break; }
-            }
-        }
-        if (items == null || !items.isArray() || items.isEmpty() || items.size() > MAX_BLOCKS) {
-            throw new IOException("解析产物缺少有效内容块");
-        }
-        List<ContentBlock> blocks = new ArrayList<>();
-        for (JsonNode item : items) {
-            if (!item.isObject()) throw new IOException("解析产物中存在无效内容块");
-            blocks.add(block(item, blocks.size()));
-        }
-        return List.copyOf(blocks);
-    }
-
-    private List<ContentBlock> structured(JsonNode root) throws IOException {
-        JsonNode pages = root.path("pages");
-        if (!pages.isArray()) throw new IOException("MinerU 4.1 产物缺少有效的页列表");
-        List<ContentBlock> blocks = new ArrayList<>();
-        for (JsonNode page : pages) {
-            JsonNode pageIndex = page.path("page_idx");
-            JsonNode items = page.path("blocks");
-            if (!pageIndex.isIntegralNumber() || !pageIndex.canConvertToInt() || pageIndex.asInt() < 0 || !items.isArray()) {
-                throw new IOException("MinerU 4.1 的页码或内容块无效");
-            }
-            for (JsonNode item : items) {
-                if (!item.isObject() || blocks.size() == MAX_BLOCKS) {
-                    throw new IOException("MinerU 4.1 内容块无效或超过上限");
+        var blocks = new ArrayList<ContentBlock>();
+        String field = contentField(path);
+        try (var input = json.getFactory().createParser(path.toFile()).enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)) {
+            if (input.nextToken() == JsonToken.START_OBJECT) {
+                while (input.nextToken() == JsonToken.FIELD_NAME) {
+                    String name = input.currentName();
+                    input.nextToken();
+                    if (name.equals(field)) break;
+                    input.skipChildren();
                 }
-                blocks.add(structuredBlock(item, blocks.size(), pageIndex.asInt()));
+            }
+            if (input.currentToken() != JsonToken.START_ARRAY) throw new IOException("解析产物缺少有效内容块");
+            while (input.nextToken() != JsonToken.END_ARRAY) {
+                if (input.currentToken() != JsonToken.START_OBJECT) throw new IOException("解析产物中存在无效内容块");
+                JsonNode node = json.readTree(input);
+                if ("pages".equals(field)) {
+                    appendPage(node, blocks);
+                } else {
+                    appendBlock(node, blocks, null);
+                }
             }
         }
         if (blocks.isEmpty()) throw new IOException("解析产物缺少有效内容块");
         return List.copyOf(blocks);
+    }
+
+    private String contentField(Path path) throws IOException {
+        var aliases = List.of("content_list", "content", "blocks", "items");
+        int best = aliases.size();
+        boolean pages = false;
+        try (JsonParser input = json.getFactory().createParser(path.toFile()).enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)) {
+            var root = input.nextToken();
+            if (root == JsonToken.START_ARRAY) {
+                input.skipChildren();
+            } else if (root == JsonToken.START_OBJECT) {
+                while (input.nextToken() == JsonToken.FIELD_NAME) {
+                    String name = input.currentName();
+                    var value = input.nextToken();
+                    if ("pages".equals(name)) pages = true;
+                    int priority = aliases.indexOf(name);
+                    if (priority >= 0 && priority < best && value == JsonToken.START_ARRAY) best = priority;
+                    input.skipChildren();
+                }
+            } else {
+                throw new IOException("解析产物的 JSON 格式无效");
+            }
+            if (input.nextToken() != null) throw new IOException("解析产物含多余的 JSON");
+        }
+        return pages ? "pages" : best < aliases.size() ? aliases.get(best) : null;
+    }
+
+    private void appendPage(JsonNode page, List<ContentBlock> blocks) throws IOException {
+        JsonNode pageIndex = page.path("page_idx");
+        JsonNode items = page.path("blocks");
+        if (!pageIndex.isIntegralNumber() || !pageIndex.canConvertToInt() || pageIndex.asInt() < 0 || !items.isArray()) {
+            throw new IOException("MinerU 4.1 的页码或内容块无效");
+        }
+        for (JsonNode item : items) appendBlock(item, blocks, pageIndex.asInt());
+    }
+
+    private void appendBlock(JsonNode item, List<ContentBlock> blocks, Integer page) throws IOException {
+        if (!item.isObject() || blocks.size() == MAX_BLOCKS) throw new IOException("解析产物内容块无效或超过上限");
+        int sequence = blocks.size();
+        blocks.add(page == null ? block(item, sequence) : structuredBlock(item, sequence, page));
     }
 
     private ContentBlock structuredBlock(JsonNode item, int sequence, int page) {
@@ -133,8 +161,12 @@ public final class MineruContent implements ParsedContent {
     }
 
     private static String imagePath(String image) {
-        if (image == null || image.contains("\\") || image.indexOf('\0') >= 0) return null;
+        if (image == null) return null;
+        if (image.contains("\\") || image.indexOf('\0') >= 0) throw new IllegalArgumentException("解析产物图片路径无效");
         var path = Path.of(image).normalize();
-        return path.isAbsolute() || path.startsWith("..") ? null : path.toString();
+        if (path.isAbsolute() || path.startsWith("..") || path.toString().isBlank()) {
+            throw new IllegalArgumentException("解析产物图片路径无效");
+        }
+        return path.toString();
     }
 }

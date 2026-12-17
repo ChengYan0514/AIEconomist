@@ -23,8 +23,10 @@
     <sql id="paperStatuses">
         SELECT p.*,
             CASE
+                WHEN p.archived AND p.latest_parse_id IS NOT NULL AND p.latest_parse_id IS DISTINCT FROM p.published_parse_id THEN 'READY'
+                WHEN p.archived AND p.published_parse_id IS NULL AND p.revision = 0 AND p.legacy_status = 'READY' THEN 'READY'
                 WHEN p.published_parse_id IS NOT NULL OR (p.revision = 0 AND p.legacy_status = 'PUBLISHED') THEN 'PUBLISHED'
-                WHEN p.latest_parse_id IS NOT NULL OR (p.revision = 0 AND p.legacy_status = 'READY') THEN 'READY'
+                WHEN p.latest_parse_id IS NOT NULL OR (p.revision = 0 AND p.legacy_status = 'READY') THEN 'FAILED'
                 WHEN f.paper_id IS NOT NULL OR (p.revision = 0 AND p.legacy_status = 'FAILED') THEN 'FAILED'
                 WHEN (p.revision = 0 AND p.legacy_status = 'UNSUPPORTED') OR p.original_type &lt;&gt; 'PDF' THEN 'UNSUPPORTED'
                 ELSE 'UNPROCESSED'
@@ -214,7 +216,7 @@
     </select>
     <select id="activeStatusCounts" resultType="com.paperflow.paper.manage.PaperStore$StatusCount">
         WITH candidates AS (
-            SELECT paper_id, file_revision AS revision, legacy_status, published_parse_id, latest_parse_id, original_type
+            SELECT paper_id, file_revision AS revision, legacy_status, published_parse_id, latest_parse_id, original_type, false AS archived
             FROM v2_paper WHERE archived_at IS NULL
         ), paper_statuses AS (
             <include refid="paperStatuses"><property name="rows" value="candidates"/></include>
@@ -229,9 +231,7 @@
     <select id="jobTargets" resultType="com.paperflow.paper.manage.PaperJobTarget">
         SELECT paper_id, title, revision, version, archived,
                <choose><when test="kind == 'PARSE'">original_type</when><otherwise>NULL</otherwise></choose> AS original_type,
-               <choose><when test="kind == 'MATCH'">matched_work_id</when><otherwise>NULL</otherwise></choose> AS matched_work_id,
-               <choose><when test="kind == 'PUBLISH'">latest_parse_id, status</when>
-                       <otherwise>NULL::uuid AS latest_parse_id, NULL AS status</otherwise></choose>
+               <choose><when test="kind == 'MATCH'">matched_work_id</when><otherwise>NULL</otherwise></choose> AS matched_work_id
         FROM v2_paper_read
         <choose>
             <when test="sourceId != null">
@@ -262,9 +262,9 @@
     </select>
     <insert id="add">
         INSERT INTO v2_paper (paper_id, legacy, source_id, publication_year, title, authors, doi,
-                              landing_url, provider, original_name, original_path, original_type, original_size, file_revision)
+                              landing_url, provider, original_name, original_path, original_type, original_size, file_revision, original_sha256)
         VALUES (#{id}, false, #{data.sourceId}, #{data.year}, #{data.title}, #{data.authors}, #{data.doi},
-                #{data.url}, #{data.provider}, #{file.name}, #{file.path}, #{file.type}, #{file.size}, 1)
+                #{data.url}, #{data.provider}, #{file.name}, #{file.path}, #{file.type}, #{file.size}, 1, #{file.sha256})
         ON CONFLICT (paper_id) DO NOTHING
     </insert>
     <select id="lock" resultType="int">
@@ -283,7 +283,7 @@
     </update>
     <update id="replace">
         UPDATE v2_paper SET original_name = #{file.name}, original_path = #{file.path},
-             original_type = #{file.type}, original_size = #{file.size}, file_revision = file_revision + 1,
+             original_type = #{file.type}, original_size = #{file.size}, original_sha256 = #{file.sha256}, file_revision = file_revision + 1,
              latest_parse_id = NULL, published_parse_id = NULL, record_version = record_version + 1, updated_at = now()
         WHERE paper_id = #{id}
     </update>

@@ -50,7 +50,7 @@ class WorkspaceTest {
         String paper = upload("A Test Paper", "10.1/TEST");
         uploadBatch();
         parseAndPublish(paper);
-        repeatPublishWithoutAnotherMutationAudit(paper);
+        repeatParseWithoutAnotherMutationAudit(paper);
         importAndMatch(paper);
         updateOriginal(paper);
         archiveAndRestore(paper);
@@ -113,11 +113,12 @@ class WorkspaceTest {
         await(parse, "FAILED");
         String retry = write(post("/api/jobs/" + parse + "/retry"), null, 202).path("jobId").asText();
         await(retry, "SUCCEEDED");
-        mvc.perform(get("/api/papers/" + paper).session(session)).andExpect(jsonPath("$.status").value("READY"));
-        String publish = start("PUBLISH", paper);
-        await(publish, "SUCCEEDED");
-        assertThat(auditSummary("PAPER_PUBLISH", paper, "SUCCEEDED").path("jobId").asText()).isEqualTo(publish);
-        assertThat(auditSummary("JOB_EXECUTE", publish, "SUCCEEDED").toString()).doesNotContain("Parsed body");
+        mvc.perform(get("/api/papers/" + paper).session(session)).andExpect(jsonPath("$.status").value("PUBLISHED"));
+        var audit = auditSummary("PAPER_PUBLISH", paper, "SUCCEEDED");
+        assertThat(audit.path("jobId").asText()).isEqualTo(retry);
+        assertThat(audit.path("retryOf").asText()).isEqualTo(parse);
+        assertThat(audit.path("cacheHit").asBoolean()).isFalse();
+        assertThat(auditSummary("JOB_EXECUTE", retry, "SUCCEEDED").toString()).doesNotContain("Parsed body");
         mvc.perform(get("/api/papers/" + paper + "/blocks").session(session))
                 .andExpect(jsonPath("$.items[0].text").value("Parsed body"))
                 .andExpect(jsonPath("$.items[1].type").value("title")).andExpect(jsonPath("$.items[2].page").value(3))
@@ -144,8 +145,8 @@ class WorkspaceTest {
         assertThat(auditSummary("PAPER_MATCH_CONFIRM", ambiguous, "SUCCEEDED").path("workId").asText()).isEqualTo("W124");
     }
 
-    private void repeatPublishWithoutAnotherMutationAudit(String paper) throws Exception {
-        String repeat = start("PUBLISH", paper);
+    private void repeatParseWithoutAnotherMutationAudit(String paper) throws Exception {
+        String repeat = start("PARSE", paper);
         await(repeat, "SUCCEEDED");
         var executed = auditSummary("JOB_EXECUTE", repeat, "SUCCEEDED");
         assertThat(executed.path("itemState").asText()).isEqualTo("SKIPPED");

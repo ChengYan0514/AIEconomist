@@ -1,12 +1,10 @@
 package com.paperflow.causal.extraction;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
 import com.paperflow.causal.extraction.CausalBatchStore.BatchRow;
 import com.paperflow.causal.extraction.CausalBatchStore.RunRow;
 import com.paperflow.causal.extraction.CausalExtractionModels.*;
-import com.paperflow.causal.graph.CausalReadModelRefresher;
 import com.paperflow.causal.model.RunStage;
 import com.paperflow.causal.model.RunStatus;
 import org.slf4j.Logger;
@@ -26,7 +24,6 @@ public final class CausalBatchRunner implements AutoCloseable {
 
     private final CausalBatchStore store;
     private final CausalExtractor extractor;
-    private final CausalPayloadValidator validator;
     private final CausalPublicationExecutor publisher;
     private final AuditLog audit;
     private final ExecutorService executor;
@@ -35,24 +32,12 @@ public final class CausalBatchRunner implements AutoCloseable {
     private final Map<UUID, Future<?>> inFlight = new ConcurrentHashMap<>();
 
     public CausalBatchRunner(
-            CausalBatchStore store, CausalExtractor extractor, CausalFactWriter writer,
-            CausalPayloadValidator validator, CausalReadModelRefresher readModel,
-            CausalEventHub events, AuditLog audit, ObjectMapper json,
-            int maxConcurrency, Duration timeout, int maxCalls
-    ) {
-        this(store, extractor, writer, validator, readModel, events, audit, json, maxConcurrency, timeout, () -> maxCalls);
-    }
-
-    public CausalBatchRunner(
-            CausalBatchStore store, CausalExtractor extractor, CausalFactWriter writer,
-            CausalPayloadValidator validator, CausalReadModelRefresher readModel,
-            CausalEventHub events, AuditLog audit, ObjectMapper json,
+            CausalBatchStore store, CausalExtractor extractor, CausalPublicationExecutor publisher, AuditLog audit,
             int maxConcurrency, Duration timeout, java.util.function.IntSupplier maxCalls
     ) {
         this.store = store;
         this.extractor = extractor;
-        this.validator = validator;
-        this.publisher = new CausalPublicationExecutor(store, writer, validator, readModel, events, audit, json);
+        this.publisher = publisher;
         this.audit = audit;
         this.timeout = timeout;
         this.maxCalls = maxCalls;
@@ -99,12 +84,9 @@ public final class CausalBatchRunner implements AutoCloseable {
     private void executeRun(BatchRow batch, RunRow run, String actor) {
         try {
             if (isCancelled(batch.batchId())) return;
-            var blocks = publisher.verifyBlocks(run);
-            String inputHash = validator.inputHash(run.paperId(), run.workId(), run.sourceId(), blocks);
-            if (run.inputHash() != null && !run.inputHash().equals(inputHash)) {
-                throw new IllegalStateException("INPUT_CHANGED: 论文全文或元数据已变化，请新建抽取批次");
-            }
-            EngineRunStatus terminal = obtainEngineResult(batch, run, blocks, inputHash);
+            var input = publisher.verifyBlocks(run);
+            String inputHash = publisher.hashForRun(run, input);
+            EngineRunStatus terminal = obtainEngineResult(batch, run, input.blocks(), inputHash);
             if (isCancelled(batch.batchId())) return;
             if (batch.reviewPolicy() == com.paperflow.causal.model.ReviewPolicy.MANUAL_REVIEW) {
                 publisher.holdForReview(batch.batchId(), run, terminal, actor);
@@ -130,7 +112,10 @@ public final class CausalBatchRunner implements AutoCloseable {
     ) throws IOException, InterruptedException {
         if (run.engineRunId() != null && !run.engineRunId().isBlank()) {
             EngineRunStatus existing = safePoll(run.engineRunId());
-            if (existing != null && "SUCCEEDED".equals(existing.status()) && existing.resultJson() != null) return existing;
+            if (existing != null && "SUCCEEDED".equals(existing.status()) && existing.resultJson() != null) {
+                store.markRunning(run.runId(), inputHash, run.engineRunId(), RunStage.PREPARE);
+                return existing;
+            }
         }
         String engineId = extractor.submit(run.runId(), run.workId(), batch.mode(), maxCalls.getAsInt(), run.engineRunId(), blocks);
         if (isCancelled(batch.batchId())) {

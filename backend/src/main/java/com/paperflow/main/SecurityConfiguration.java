@@ -184,6 +184,7 @@ class SecurityConfiguration {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "paperflow.ready-migration", havingValue = "false", matchIfMissing = true)
     ApplicationRunner bootstrapAdmin(AccountService service, WorkspaceProperties config) {
         return args -> service.bootstrap(config.adminUsername(), config.adminPassword());
     }

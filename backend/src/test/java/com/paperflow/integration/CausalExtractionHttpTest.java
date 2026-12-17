@@ -151,6 +151,36 @@ class CausalExtractionHttpTest {
                 .isEqualTo(2);
     }
 
+    @Test
+    void reviewRejectsASupersededPublicationEvenWhenExtractedBlocksAreIdentical() throws Exception {
+        String paperId = seedV2PublishedPaper("W-STALE", "Superseded review study");
+        var request = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of(paperId)),
+                "ingestionMode", "STANDARDIZED", "reviewPolicy", "MANUAL_REVIEW");
+        var response = mvc.perform(http.write(post("/api/causal/extractions"), admin, json.valueToTree(request)))
+                .andExpect(status().isAccepted()).andReturn();
+        String batch = http.body(response).path("batchId").asText();
+        String run = awaitBatchStatus(batch, "PENDING_REVIEW").path("runs").get(0).path("runId").asText();
+        var replacement = java.util.UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO v2_parse_artifact (parse_id, paper_id, file_revision, legacy, storage_path, content_path)
+                VALUES (?, ?, 1, false, 'v2/replacement', 'v2/replacement/content.json')
+                """, replacement, paperId);
+        jdbc.update("""
+                INSERT INTO v2_content_block (parse_id, sequence, block_type, body, page, attributes)
+                SELECT ?, b.sequence, b.block_type, b.body, b.page, b.attributes FROM v2_content_block b
+                JOIN v2_paper p ON p.published_parse_id = b.parse_id WHERE p.paper_id = ?
+                """, replacement, paperId);
+        jdbc.update("UPDATE v2_paper SET latest_parse_id = ?, published_parse_id = ? WHERE paper_id = ?",
+                replacement, replacement, paperId);
+        var review = get("/api/causal/runs/{id}/review", run).session(admin);
+        var draft = http.body(mvc.perform(review).andExpect(status().isOk()).andReturn());
+        var claims = json.createObjectNode().set("claims", draft.path("claims"));
+        mvc.perform(http.write(post("/api/causal/runs/{id}/review", run), admin, claims))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INPUT_CHANGED"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM causal_publication_receipt WHERE publication_id = ?", Long.class, run))
+                .isZero();
+    }
+
     private String seedV2PublishedPaper(String workId, String title) {
         String paperId = String.format("%064x", Math.abs((long) workId.hashCode()) + 1000L);
         java.util.UUID parseId = java.util.UUID.randomUUID();

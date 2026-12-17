@@ -127,27 +127,37 @@ class CausalConfiguration {
     }
 
     @Bean
-    CausalBatchRunner causalBatchRunner(
-            CausalBatchStore store, CausalExtractor extractor, CausalFactWriter writer,
-            CausalPayloadValidator validator, CausalReadModelRefresher readModel,
-            CausalEventHub events, AuditLog audit, ObjectMapper json,
-            CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings
-    ) {
-        return new CausalBatchRunner(store, extractor, writer, validator, readModel, events, audit, json,
-                causal.maxConcurrency(), causal.requestTimeout(), () -> settings.current().causal().maxCalls());
+    CausalPublicationExecutor causalPublicationExecutor(CausalBatchStore store, CausalFactWriter writer,
+            CausalPayloadValidator validator, CausalReadModelRefresher readModel, CausalEventHub events,
+            AuditLog audit, ObjectMapper json, TransactionTemplate transactions) {
+        return new CausalPublicationExecutor(store, writer, validator, readModel, events, audit, json, transactions);
+    }
+
+    @Bean
+    CausalBatchRunner causalBatchRunner(CausalBatchStore store, CausalExtractor extractor, CausalPublicationExecutor publisher,
+            AuditLog audit, CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings) {
+        return new CausalBatchRunner(store, extractor, publisher, audit, causal.maxConcurrency(), causal.requestTimeout(),
+                () -> settings.current().causal().maxCalls());
+    }
+
+    @Bean
+    CausalReviewService causalReviewService(CausalBatchStore store, CausalPublicationExecutor publisher, CausalPayloadValidator validator,
+            TransactionTemplate transactions, AuditLog audit, ObjectMapper json) {
+        return new CausalReviewService(store, publisher, validator, transactions, audit, json);
     }
 
     @Bean
     CausalExtractionService causalExtractionService(
-            CausalBatchStore store, CausalExtractor extractor, CausalBatchRunner runner, CausalPayloadValidator validator,
+            CausalBatchStore store, CausalExtractor extractor, CausalBatchRunner runner,
             CausalEventHub events, AuditLog audit, TransactionTemplate transactions, ObjectMapper json,
             CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings
     ) {
-        return new CausalExtractionService(store, extractor, runner, validator, events, audit, transactions, json,
+        return new CausalExtractionService(store, extractor, runner, events, audit, transactions, json,
                 () -> settings.current().causal(), causal.maxBatchTargets());
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "paperflow.ready-migration", havingValue = "false", matchIfMissing = true)
     ApplicationRunner causalStartupRunner(CausalBatchRunner runner, CausalReadModelRefresher refresher) {
         return args -> {
             runner.reconcileOnStartup();

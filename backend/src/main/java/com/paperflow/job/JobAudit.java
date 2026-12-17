@@ -5,6 +5,7 @@ import com.paperflow.audit.model.AuditOutcome;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public final class JobAudit {
     private final AuditLog audit;
@@ -42,6 +43,15 @@ public final class JobAudit {
             case VECTORIZE -> paper(actor, "PAPER_VECTORIZE", item, state, code, revision);
             default -> {}
         }
+    }
+
+    public void published(String actor, JobItem item, UUID retryOf, com.paperflow.fulltext.AtomicParse.Result result) {
+        var summary = summary(item, "SUCCEEDED", null, item.fileRevision());
+        summary.put("jobId", item.jobId());
+        if (retryOf != null) summary.put("retryOf", retryOf);
+        summary.put("publishVersion", result.parseId());
+        summary.put("cacheHit", result.cacheHit());
+        audit.record(actor, "PAPER_PUBLISH", "PAPER", item.paperId(), AuditOutcome.SUCCEEDED, summary);
     }
 
     private void item(String actor, String action, JobItem item, String state, String code, Long revision) {

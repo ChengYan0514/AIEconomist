@@ -24,7 +24,6 @@ public final class CausalExtractionService {
     private final CausalBatchStore store;
     private final CausalExtractor extractor;
     private final CausalBatchRunner runner;
-    private final CausalPayloadValidator validator;
     private final CausalEventHub events;
     private final AuditLog audit;
     private final TransactionTemplate transactions;
@@ -34,11 +33,11 @@ public final class CausalExtractionService {
     private final int maxBatchTargets;
 
     public CausalExtractionService(
-            CausalBatchStore store, CausalExtractor extractor, CausalBatchRunner runner, CausalPayloadValidator validator,
+            CausalBatchStore store, CausalExtractor extractor, CausalBatchRunner runner,
             CausalEventHub events, AuditLog audit, TransactionTemplate transactions, ObjectMapper json,
             Supplier<CausalConfig> config, int maxBatchTargets
     ) {
-        this.store = store; this.extractor = extractor; this.runner = runner; this.validator = validator; this.events = events;
+        this.store = store; this.extractor = extractor; this.runner = runner; this.events = events;
         this.audit = audit; this.transactions = transactions; this.json = json;
         this.targets = new CausalTargetValidator(maxBatchTargets);
         this.config = config; this.maxBatchTargets = maxBatchTargets;
@@ -146,58 +145,6 @@ public final class CausalExtractionService {
     public SseEmitter subscribeEvents(UUID batchId) {
         requireBatchView(batchId);
         return events.subscribe(batchId);
-    }
-
-    public List<RunReviewDraft> getBatchReviewDrafts(UUID batchId) {
-        requireBatchView(batchId);
-        return store.listPendingReviewDrafts(batchId);
-    }
-
-    public RunReviewDraft getRunReviewDraft(UUID runId) {
-        RunReviewDraft draft = store.getRunReviewDraft(runId);
-        if (draft == null) throw new CausalNotFound("CAUSAL_RUN_NOT_FOUND", "待审核记录不存在");
-        return draft;
-    }
-
-    public void dismissRunReview(String actor, UUID runId) {
-        RunRow run = requireRun(runId);
-        if (run.status() != RunStatus.PENDING_REVIEW) {
-            throw new CausalConflict("RUN_NOT_PENDING_REVIEW", "当前记录不处于待审核状态");
-        }
-        transactions.executeWithoutResult(s -> {
-            store.dismissReview(runId);
-            audit.record(actor, "CAUSAL_RUN_REVIEW_DISMISSED", "CAUSAL_RUN", runId.toString(), AuditOutcome.SUCCEEDED,
-                    Map.of("batchId", run.batchId().toString(), "workId", run.workId()));
-            store.finalizeBatchIfComplete(run.batchId());
-        });
-        runner.publisher().emit(run.batchId(), run, RunStatus.CANCELLED, run.stage(), RunMetrics.empty(), "CANCELLED");
-    }
-
-    public void submitRunReview(String actor, UUID runId, List<EditableClaimItem> claims) {
-        RunRow run = requireRun(runId);
-        if (run.status() != RunStatus.PENDING_REVIEW) {
-            throw new CausalConflict("RUN_NOT_PENDING_REVIEW", "当前记录不处于待审核状态");
-        }
-        var blocks = runner.publisher().verifyBlocks(run);
-        String currentInputHash = validator.inputHash(run.paperId(), run.workId(), run.sourceId(), blocks);
-        RunMetrics originalMetrics = parseMetrics(run.metricsJson());
-        var validated = validator.parseAndValidateEditedClaims(run.workId(), claims, originalMetrics);
-        runner.publisher().publishValidatedClaims(run.batchId(), run, currentInputHash, validated, actor);
-    }
-
-    public void submitBatchReview(String actor, UUID batchId, List<RunReviewDraft> drafts) {
-        requireBatchView(batchId);
-        if (drafts == null || drafts.isEmpty()) return;
-        for (RunReviewDraft item : drafts) {
-            if (item.runId() != null) {
-                submitRunReview(actor, item.runId(), item.claims());
-            }
-        }
-    }
-
-    private RunMetrics parseMetrics(String jsonStr) {
-        try { return jsonStr == null ? RunMetrics.empty() : json.readValue(jsonStr, RunMetrics.class); }
-        catch (Exception e) { return RunMetrics.empty(); }
     }
 
     private void persistBatch(

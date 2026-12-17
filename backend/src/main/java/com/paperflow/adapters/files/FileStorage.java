@@ -1,5 +1,6 @@
 package com.paperflow.adapters.files;
 
+import com.paperflow.fulltext.Sha256;
 import com.paperflow.paper.manage.OriginalStorage;
 import com.paperflow.paper.model.Paper;
 import com.paperflow.paper.model.StoredOriginal;
@@ -30,8 +31,9 @@ public final class FileStorage implements OriginalStorage {
         String filename = name + "." + type.toLowerCase(java.util.Locale.ROOT);
         String relative = "originals/" + UUID.randomUUID() + "/" + filename;
         Path destination = newPath(relative);
+        var sha256 = Sha256.digest();
         try {
-            try (var output = Files.newOutputStream(destination)) {
+            try (var output = new java.security.DigestOutputStream(Files.newOutputStream(destination), sha256)) {
                 output.write(magic);
                 copy(content, output, MAX_PDF_BYTES - magic.length);
             }
@@ -40,7 +42,7 @@ public final class FileStorage implements OriginalStorage {
             Files.deleteIfExists(destination.getParent());
             throw error;
         }
-        return new StoredOriginal(filename, relative, type, Files.size(destination));
+        return new StoredOriginal(filename, relative, type, Files.size(destination), Sha256.hex(sha256));
     }
 
     public static void validateHeader(byte[] prefix, String type) {

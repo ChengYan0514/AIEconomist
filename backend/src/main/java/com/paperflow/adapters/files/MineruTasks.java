@@ -6,10 +6,10 @@ import com.paperflow.fulltext.ParseArtifact;
 import com.paperflow.fulltext.ParseTask;
 import com.paperflow.fulltext.PdfParser;
 import com.paperflow.paper.model.Paper;
+import com.paperflow.paper.model.PaperConflict;
 import com.paperflow.settings.ServiceSettings.MineruConfig;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,7 +21,7 @@ import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-public final class MineruTasks implements PdfParser {
+public final class MineruTasks implements PdfParser, AutoCloseable {
     private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(10)).build();
     private final FileStorage files;
@@ -29,11 +29,11 @@ public final class MineruTasks implements PdfParser {
     private final ObjectMapper json;
     private final Supplier<MineruConfig> config;
 
-    public MineruTasks(FileStorage files, ObjectMapper json, URI base, Duration timeout, String tier) {
-        this(files, json, () -> new MineruConfig(base, tier, (int) Math.max(10, Math.min(86400, timeout.toSeconds()))));
-    }
+    private final MineruDeployment deployment;
+    private final MineruBodyDeadline bodies = new MineruBodyDeadline();
 
-    public MineruTasks(FileStorage files, ObjectMapper json, Supplier<MineruConfig> config) {
+    public MineruTasks(FileStorage files, ObjectMapper json, Supplier<MineruConfig> config, MineruDeployment deployment) {
+        this.deployment = deployment;
         this.files = files;
         this.bundle = new MineruBundle(files);
         this.json = json;
@@ -41,29 +41,45 @@ public final class MineruTasks implements PdfParser {
     }
 
     @Override
-    public ParseArtifact parse(Paper paper, ParseTask previous, Consumer<ParseTask> remember)
+    public Profile profile() {
+        return deployment.profile(config.get());
+    }
+
+    @Override
+    public void parse(Paper paper, ParseArtifact staging, Profile expected, ParseTask previous, Consumer<ParseTask> remember)
             throws IOException, InterruptedException {
         MineruConfig current = config.get();
-        URI base = normalizeBase(current.url());
+        if (!expected.equals(deployment.profile(current))) {
+            throw new PaperConflict("PARSER_CHANGED", "解析配置已变化，请重试");
+        }
+        URI base = MineruDeployment.base(current.url());
         Path pdf = files.original(paper);
         long deadline = System.nanoTime() + current.timeout().toNanos();
         Progress progress = resume(base, previous, deadline);
         if (progress == null) {
+            remember.accept(new ParseTask(null, null, false));
             progress = submit(base, current.tier(), pdf, deadline);
             remember.accept(progress.task());
         }
         String result = await(base, progress, pdf, remember, deadline);
         var response = client.send(request(link(base, result), deadline).GET().build(), HttpResponse.BodyHandlers.ofInputStream());
-        try (InputStream input = response.body()) {
+        bodies.read(response.body(), deadline, input -> {
             requireSuccess(response.statusCode());
-            return bundle.save(paper, input);
-        }
+            bundle.save(staging, input);
+            return null;
+        });
     }
 
     private Progress resume(URI base, ParseTask previous, long deadline) throws IOException, InterruptedException {
         if (previous == null) return null;
+        if (previous.submissionPending()) {
+            throw new PaperConflict("REMOTE_SUBMISSION_UNKNOWN", "MinerU 提交结果未知，请先核对远端任务");
+        }
         JsonNode result = query(base, previous, deadline, true);
-        if (result == null || terminalFailure(result.path("status").asText())) return null;
+        if (result == null) {
+            throw new PaperConflict("REMOTE_TASK_MISSING", "MinerU 任务已不可查询，请先核对远端任务");
+        }
+        if (terminalFailure(result.path("status").asText())) return null;
         return new Progress(previous, result);
     }
 
@@ -74,12 +90,15 @@ public final class MineruTasks implements PdfParser {
         manifest.put("ocr_mode", "auto");
         if (!tier.isBlank()) manifest.put("tier", tier);
         JsonNode receipt = readJson(request(base.resolve("v1/tasks"), deadline).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(manifest))).build(), false);
+                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(manifest))).build(), false, deadline);
         JsonNode file = receipt.path("files").path(0);
         if (!receipt.path("files").isArray() || receipt.path("files").size() != 1) {
             throw new IOException("MinerU 创建回执的文件数无效");
         }
-        return new Progress(new ParseTask(receipt.path("task_id").asText(null), file.path("file_id").asText(null), false), file);
+        String taskId = receipt.path("task_id").asText(null);
+        String fileId = file.path("file_id").asText(null);
+        if (taskId == null || fileId == null) throw new IOException("MinerU 创建回执缺少任务 ID 或文件 ID");
+        return new Progress(new ParseTask(taskId, fileId, false), file);
     }
 
     private String await(URI base, Progress initial, Path pdf, Consumer<ParseTask> remember, long deadline)
@@ -121,7 +140,7 @@ public final class MineruTasks implements PdfParser {
     }
 
     private JsonNode query(URI base, ParseTask task, long deadline, boolean optional) throws IOException, InterruptedException {
-        var response = readJson(request(base.resolve("v1/tasks/" + task.taskId()), deadline).GET().build(), optional);
+        var response = readJson(request(base.resolve("v1/tasks/" + task.taskId()), deadline).GET().build(), optional, deadline);
         if (response == null) return null;
         var file = response.path("files").path(0);
         if (!task.taskId().equals(response.path("task_id").asText()) || response.path("files").size() != 1
@@ -131,9 +150,9 @@ public final class MineruTasks implements PdfParser {
         return file;
     }
 
-    private JsonNode readJson(HttpRequest request, boolean optional) throws IOException, InterruptedException {
+    private JsonNode readJson(HttpRequest request, boolean optional, long deadline) throws IOException, InterruptedException {
         var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        try (var input = response.body()) {
+        return bodies.read(response.body(), deadline, input -> {
             if (optional && response.statusCode() == 404) return null;
             requireSuccess(response.statusCode());
             byte[] bytes = input.readNBytes(262145);
@@ -141,7 +160,7 @@ public final class MineruTasks implements PdfParser {
             JsonNode parsed = json.readTree(bytes);
             if (parsed == null || !parsed.isObject()) throw new IOException("MinerU 状态响应格式无效");
             return parsed;
-        }
+        });
     }
 
     private URI link(URI base, String value) throws IOException {
@@ -152,10 +171,6 @@ public final class MineruTasks implements PdfParser {
             throw new IOException("MinerU 返回了不同源的文件链接");
         }
         return uri;
-    }
-
-    private static URI normalizeBase(URI uri) {
-        return URI.create(uri.toString().replaceFirst("/+$", "") + "/");
     }
 
     private int port(URI address) {
@@ -178,6 +193,10 @@ public final class MineruTasks implements PdfParser {
 
     private static void requireSuccess(int status) throws IOException {
         if (status < 200 || status >= 300) throw new IOException("MinerU 请求失败（HTTP " + status + "）");
+    }
+
+    @Override public void close() {
+        bodies.close();
     }
 
     private record Progress(ParseTask task, JsonNode file) {}

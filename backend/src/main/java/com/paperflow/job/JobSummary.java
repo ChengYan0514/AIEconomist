@@ -13,6 +13,6 @@ public record JobSummary(
     }
 
     public boolean canRetry() {
-        return finishedWithFailures() && hasRetryableFailure;
+        return kind != JobKind.PUBLISH && finishedWithFailures() && hasRetryableFailure;
     }
 }

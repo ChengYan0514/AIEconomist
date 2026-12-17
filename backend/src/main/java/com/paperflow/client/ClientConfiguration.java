@@ -95,6 +95,7 @@ public class ClientConfiguration {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "paperflow.ready-migration", havingValue = "false", matchIfMissing = true)
     ApplicationRunner recoverCitationTasks(CitationTaskLifecycle lifecycle) {
         return args -> lifecycle.recover();
     }

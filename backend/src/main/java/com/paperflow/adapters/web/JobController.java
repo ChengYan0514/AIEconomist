@@ -73,6 +73,7 @@ public class JobController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     JobView start(@RequestBody StartJob request, @RequestAttribute(CURRENT_ACCOUNT) AccountAccess actor) {
         return view(audit.run(actor.username(), "JOB_SUBMIT", "JOB_COLLECTION", "jobs", () -> {
+            JobRequest.validateSubmission(request.kind(), request.force());
             access.requireJob(actor, request.kind(), "JOB_SUBMIT", String.valueOf(request.kind()));
             vectors.requireEnabled(request.kind());
             return jobs.start(new JobRequest(request.kind(), request.paperIds(), request.sourceId(),
@@ -106,6 +107,7 @@ public class JobController {
     JobView retry(@PathVariable UUID jobId, @RequestAttribute(CURRENT_ACCOUNT) AccountAccess actor) {
         return view(audit.run(actor.username(), "JOB_RETRY", "JOB", jobId.toString(), () -> {
             var kind = jobs.get(jobId).kind();
+            if (kind == JobKind.PUBLISH) throw JobService.historicalPublish();
             access.requireJob(actor, kind, "JOB_RETRY", jobId.toString());
             vectors.requireEnabled(kind);
             return jobs.retry(jobId, actor.username());
@@ -120,6 +122,9 @@ public class JobController {
 
     private ItemView view(JobItem item) {
         JsonNode result = json.tree(item.result());
+        if (item.kind() == JobKind.PARSE && result instanceof ObjectNode fields) {
+            fields.remove(java.util.List.of("originalSha256", "serviceIdentity"));
+        }
         if (item.kind() == JobKind.VECTORIZE && result instanceof ObjectNode fields) {
             fields.remove(java.util.List.of("pendingPrefix", "collectionName"));
             if (fields.isEmpty()) result = null;

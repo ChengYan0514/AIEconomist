@@ -152,11 +152,20 @@ public final class PaperService {
         });
     }
 
-    public Paper archive(String id, long version, boolean archived, String actor) {
+    public Paper archive(String id, long version, String actor) {
+        return changeArchive(id, version, true, actor, current -> {});
+    }
+
+    public Paper restore(String id, long version, String actor, Consumer<Paper> beforeRestore) {
+        return changeArchive(id, version, false, actor, beforeRestore);
+    }
+
+    private Paper changeArchive(String id, long version, boolean archived, String actor, Consumer<Paper> beforeChange) {
         return transactions.execute(status -> {
             Paper current = lock(id, version);
             if (current.archived() == archived) return current;
-            papers.archive(id, archived);
+            beforeChange.accept(current);
+            if (papers.archive(id, archived) != 1) throw new PaperConflict("PAPER_CHANGED", "论文已更新，请刷新后重试");
             Paper updated = get(id);
             record(actor, archived ? "PAPER_ARCHIVE" : "PAPER_RESTORE", id, Map.of("version", updated.version()));
             return updated;

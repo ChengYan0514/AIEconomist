@@ -5,6 +5,10 @@ import java.io.IOException;
 import java.util.function.Consumer;
 
 public interface PdfParser {
-    ParseArtifact parse(Paper paper, ParseTask previous, Consumer<ParseTask> remember)
+    Profile profile();
+
+    void parse(Paper paper, ParseArtifact staging, Profile expected, ParseTask previous, Consumer<ParseTask> remember)
             throws IOException, InterruptedException;
+
+    record Profile(String parserFingerprint, String serviceIdentity) {}
 }

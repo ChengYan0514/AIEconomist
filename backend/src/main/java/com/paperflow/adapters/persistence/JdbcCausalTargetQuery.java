@@ -1,6 +1,7 @@
 package com.paperflow.adapters.persistence;
 
 import com.paperflow.causal.extraction.CausalExtractionModels.*;
+import com.paperflow.causal.extraction.CausalBatchStore.PublishedBlocks;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.SqlTypeValue;
 
@@ -33,15 +34,15 @@ final class JdbcCausalTargetQuery {
                 rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)), params.toArray());
     }
 
-    List<BlockExportRow> loadPublishedBlocks(String paperId) {
+    PublishedBlocks loadPublishedBlocks(String paperId) {
         var rows = jdbc.query("SELECT published_parse_id, legacy, revision FROM v2_paper_read WHERE paper_id = ?",
                 (rs, i) -> new Object[]{rs.getObject(1), rs.getBoolean(2), rs.getLong(3)}, paperId);
-        if (rows.isEmpty()) return List.of();
-        Object parseId = rows.get(0)[0];
+        if (rows.isEmpty()) return new PublishedBlocks(null, List.of());
+        UUID parseId = (UUID) rows.get(0)[0];
         boolean legacy = (Boolean) rows.get(0)[1];
         long revision = (Long) rows.get(0)[2];
         if (parseId != null) {
-            return jdbc.query("""
+            return new PublishedBlocks(parseId, jdbc.query("""
                     SELECT ('v2-' || sequence), block_type, COALESCE(body, ''),
                            CASE WHEN COALESCE(NULLIF(attributes->>'level', ''), NULLIF(attributes->>'title_level', ''),
                                               NULLIF(attributes->>'text_level', ''), NULLIF(attributes->>'titleLevel', '')) ~ '^[0-9]+$'
@@ -52,16 +53,16 @@ final class JdbcCausalTargetQuery {
                     FROM v2_content_block WHERE parse_id = CAST(? AS uuid) AND block_type <> 'discarded'
                     ORDER BY sequence ASC
                     """, (rs, i) -> new BlockExportRow(rs.getString(1), rs.getString(2), rs.getString(3),
-                    (Integer) rs.getObject(4), rs.getInt(5)), parseId.toString());
+                    (Integer) rs.getObject(4), rs.getInt(5)), parseId.toString()));
         }
         if (legacy && revision == 0) {
-            return jdbc.query("""
+            return new PublishedBlocks(null, jdbc.query("""
                     SELECT block_id, block_type, COALESCE(block_text, ''), title_level, block_seq
                     FROM block WHERE file_id = ? AND block_type <> 'discarded' ORDER BY block_seq ASC, block_id ASC
                     """, (rs, i) -> new BlockExportRow(rs.getString(1), rs.getString(2), rs.getString(3),
-                    (Integer) rs.getObject(4), rs.getInt(5)), paperId);
+                    (Integer) rs.getObject(4), rs.getInt(5)), paperId));
         }
-        return List.of();
+        return new PublishedBlocks(null, List.of());
     }
 
     boolean isPaperEligible(String paperId, String expectedWorkId, String expectedSourceId) {

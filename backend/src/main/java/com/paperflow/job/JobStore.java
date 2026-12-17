@@ -19,7 +19,9 @@ public interface JobStore {
     int markReadyDuplicates(UUID id, String key, Map<Integer, String> duplicates);
     boolean fence(UUID id, int sequence);
     String archiveStatus(UUID archive);
-    int retryFailed(UUID id, UUID previous);
+    int retryFailed(UUID id, UUID previous, ParseJobs.Input parse, String input);
+    int deferParse(UUID id, int sequence);
+    String parseCheckpoint(String hash, String fingerprint, String service, long revision);
     List<ClaimedJob> claim(JobKind queue, int limit, long seconds);
     List<ClaimedJob> expireClaims();
     int renew(UUID id, int sequence, long seconds, java.time.OffsetDateTime deadline);
