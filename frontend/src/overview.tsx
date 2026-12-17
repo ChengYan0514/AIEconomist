@@ -9,7 +9,7 @@ import { PaperCsvExport } from "./papers/export"
 import { usePermissions } from "./permissions"
 import type { Job, JournalDirectory, Page, Paper, PaperStatus } from "./types"
 
-const statuses: PaperStatus[] = ["UNPROCESSED", "READY", "FAILED", "PUBLISHED"]
+const statuses: PaperStatus[] = ["UNPROCESSED", "FAILED", "PUBLISHED"]
 
 export function Overview() {
   const { can } = usePermissions()
@@ -24,7 +24,7 @@ export function Overview() {
       </>} />
     {canReadPapers && <section className="overview-section" aria-labelledby="overview-paper-status">
       <div className="overview-heading"><h2 id="overview-paper-status">全文处理状态</h2><span>阶段一 · 未归档论文 · 点击进入对应筛选</span></div>
-      <div className="panel overview-ledger">
+      <div className="panel overview-ledger is-three">
         {statuses.map((status) => <PaperCount key={status} status={status} />)}
       </div>
     </section>}
@@ -133,7 +133,7 @@ function jobScope(job: Job) {
 function PaperCount({ status }: { status: PaperStatus }) {
   const result = useQuery<Pick<Page<Paper>, "total">>("/papers" + params({ status, archived: false, size: 1 }))
   const count = result.data?.total
-  const label = <Chip status={status} />
+  const label = <Chip status={status} tooltip="" />
   if (!result.loading && !result.error && count !== undefined) {
     return <a className="overview-cell" data-status={status} href={"/papers" + params({ status })}>
       <div className="overview-cell-top">{label}<ArrowUpRight size={16} className="overview-arrow" aria-hidden="true" /></div>

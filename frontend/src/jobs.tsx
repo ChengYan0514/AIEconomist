@@ -1,7 +1,7 @@
 import { ArrowLeft, CalendarDays, ClipboardList, FileArchive, RotateCcw, Workflow } from "lucide-react"
 import { useEffect, useState } from "react"
 import { api, dateLabel, errorMessage, jobPath, paperPath, params, useQuery } from "./api"
-import { Empty, JobChip, JobProgress, Loading, Notice, Pagination, StatusBadge, TableDensityControl, TableSkeleton, jobKinds, jobLabels, useTableDensity } from "./components/shared"
+import { Empty, JobChip, JobProgress, Loading, Modal, Notice, Pagination, StatusBadge, TableDensityControl, TableSkeleton, jobKinds, jobLabels, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
 import { CandidateReview } from "./openalex-review"
@@ -76,6 +76,7 @@ export function JobDetail({ id }: { id: string }) {
   const [page, setPage] = useState(0)
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const [confirmRetry, setConfirmRetry] = useState(false)
   const [density] = useTableDensity()
   const overview = useQuery<Job>(path)
   const itemsPath = path + "/items" + params({ state, page, size })
@@ -92,8 +93,10 @@ export function JobDetail({ id }: { id: string }) {
     setBusy(true); setError("")
     try {
       const response = await api<Job>(type === "confirm" ? "/imports/" + id + "/confirm" : path + "/retry", { method: "POST" })
-      if (type === "retry") navigate(jobPath(response.jobId))
-      else {
+      if (type === "retry") {
+        setConfirmRetry(false)
+        navigate(jobPath(response.jobId))
+      } else {
         setPage(0)
         setState("")
         overview.reload()
@@ -110,10 +113,11 @@ export function JobDetail({ id }: { id: string }) {
     </div>}
       description={job.scope?.filename || job.scope?.sourceId || job.scope?.collectionName || "所选论文"} actions={<>
         {reviewing && job.ready > 0 && canJob("ORIGINAL_IMPORT") && <Button disabled={busy} onClick={() => action("confirm")}>确认导入 {job.ready} 条</Button>}
-        {canJob(job.kind) && job.canRetry &&
-          <Button disabled={busy} variant="outline" onClick={() => action("retry")}><RotateCcw size={15} aria-hidden="true" />重试失败项</Button>}
+        {job.kind !== "PUBLISH" && canJob(job.kind) && job.canRetry &&
+          <Button disabled={busy} variant="outline" onClick={() => job.kind === "PARSE" ? setConfirmRetry(true) : action("retry")}><RotateCcw size={15} aria-hidden="true" />重试失败项</Button>}
       </>} />
     {error && <Notice error>{error}</Notice>}
+    {job.kind === "PUBLISH" && <div className="mb-3"><Notice>历史「全文导入」记录仅作只读追溯。系统已切换为「解析即发布」，不再支持新建或重试单独的全文导入任务。</Notice></div>}
     <div className="panel job-overview">
       <div className="job-overview-cell"><span>当前状态</span><JobChip status={job.state} /></div>
       <div className="job-overview-cell"><span>处理进度</span><JobProgress job={job} /></div>
@@ -158,12 +162,12 @@ export function JobDetail({ id }: { id: string }) {
                     <StatusBadge tone="warning" label="待确认匹配" />}
                 </div></td>
                 <td className="result-cell"><span>{(item.message !== item.preflight?.reason && item.message) || "—"}</span>
+                  {job.kind === "PARSE" && item.result?.cacheHit && <small className="block muted">已复用核验产物缓存</small>}
                   {job.kind === "VECTORIZE" && item.result?.chunkCount != null && <small className="block muted">{item.result.chunkCount} 个切片</small>}
                   {job.kind === "VECTOR_SYNC" && item.result?.scanned != null && <small className="block muted">
                     已扫描 {item.result.scanned} · 已认领 {item.result.claimed} · 未命中 {item.result.missing}
                     {" · "}冲突 {item.result.conflicting} · 缺块 {item.result.incomplete}
                   </small>}
-                  {canJob("PUBLISH") && job.kind === "PARSE" && item.state === "SUCCEEDED" && item.paperId && <PublishParsed paperId={item.paperId} />}
                   {candidates && candidates.length > 1 && item.paperId && canJob("MATCH") && can("PAPER_READ") &&
                     <CandidateReview paperId={item.paperId} candidates={candidates}
                       source={item.result?.candidateSource} scopeSourceId={job.scope?.sourceId} />}
@@ -174,6 +178,25 @@ export function JobDetail({ id }: { id: string }) {
         </table></div>}
       {itemPage && <Pagination total={itemPage.total} page={page} size={size} change={setPage} />}
     </section>
+    {confirmRetry && job.kind === "PARSE" && (
+      <Modal
+        title="确认重试解析失败项？"
+        description="重试将按「解析即发布」规则执行。"
+        onClose={() => { if (!busy) setConfirmRetry(false) }}
+        closeDisabled={busy}
+      >
+        <div className="modal-body form-stack">
+          <div className="info-box">
+            <strong>解析成功后会自动发布全文</strong>
+            <span>本次重试沿用原任务项登记的原件修订，在解析成功时原子更新对应论文的当前已发布全文；相同 PDF 与有效解析配置将直接复用已核验产物。</span>
+          </div>
+          <div className="modal-actions">
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmRetry(false)}>取消</Button>
+            <Button type="button" disabled={busy} onClick={() => action("retry")}>{busy ? "正在提交…" : "确认重试"}</Button>
+          </div>
+        </div>
+      </Modal>
+    )}
   </>
 }
 
@@ -184,24 +207,6 @@ function PreflightResult({ item }: { item: JobItem }) {
     <StatusBadge tone={color} label={label} />
     {item.preflight.reason && <div className="mt-1">{item.preflight.reason}</div>}
     {item.inputError && <small className="block mt-1 muted">修正输入后重新上传 ZIP</small>}
-  </div>
-}
-
-function PublishParsed({ paperId }: { paperId: string }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  async function submit() {
-    setBusy(true)
-    setError("")
-    try {
-      const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify({ kind: "PUBLISH", paperIds: [paperId] }) })
-      navigate(jobPath(job.jobId))
-    } catch (reason) { setError(errorMessage(reason)) }
-    finally { setBusy(false) }
-  }
-  return <div className="mt-2 grid gap-2">
-    <Button className="justify-self-start" type="button" size="sm" variant="outline" disabled={busy} onClick={submit}>导入全文</Button>
-    {error && <Notice error>{error}</Notice>}
   </div>
 }
 

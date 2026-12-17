@@ -22,7 +22,7 @@ const legacyToneMap: Record<string, StatusTone> = {
 
 export const paperLabels: Record<PaperStatus, [string, string]> = {
   PUBLISHED: ["已发布全文", "green"],
-  READY: ["待导入全文", "amber"],
+  READY: ["历史待发布", "amber"],
   UNPROCESSED: ["待解析", "neutral"],
   FAILED: ["处理失败", "red"],
   UNSUPPORTED: ["格式暂不支持解析", "neutral"],
@@ -42,7 +42,7 @@ export const jobKinds: Record<JobKind, string> = {
   VECTORIZE: "全文向量化", VECTOR_SYNC: "向量存量对账",
   ORIGINAL_IMPORT: "原始文件导入",
   PARSE: "文件解析",
-  PUBLISH: "全文导入",
+  PUBLISH: "全文导入（历史）",
   MATCH: "OpenAlex 匹配",
   METADATA: "OpenAlex 元数据导入",
 }

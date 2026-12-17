@@ -275,7 +275,7 @@ export function Library() {
         <select className="field" aria-label="处理状态" value={draft.status} onChange={(e) => update("status", e.target.value)}>
           <option value="">全文状态</option>
           <option value="PUBLISHED">已发布全文</option>
-          <option value="READY">待导入全文</option>
+          {(archived || draft.status === "READY" || filter.status === "READY") && <option value="READY">历史待发布</option>}
           <option value="UNPROCESSED">待解析</option>
           <option value="FAILED">处理失败</option>
           <option value="UNSUPPORTED">格式暂不支持</option>
@@ -323,6 +323,20 @@ export function Library() {
         </span>
       ))}
     </div>}
+
+    {!archived && filter.status === "READY" && (
+      <div className="mb-3">
+        <Notice>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>系统已切换为「解析即发布」，未归档论文不再停留在待发布状态。历史归档中的待发布记录可在「归档」视图查看。</span>
+            <span className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => applyFilter({ ...filter, status: "" })}>清空状态筛选</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => switchArchive(true)}>查看归档</Button>
+            </span>
+          </div>
+        </Notice>
+      </div>
+    )}
 
     {causalLaunchNotice && (
       <div className="mb-3">
@@ -544,7 +558,6 @@ function PaperQuickDrawer({ paper, onClose }: { paper: Paper; onClose: () => voi
   const [error, setError] = useState("")
 
   const path = paperPath(paper.paperId)
-  const canPublish = paper.status === "READY" || Boolean(paper.latestParseId && paper.latestParseId !== paper.publishedParseId)
   const unparsed = isUnparsedPaperTitle(paper.title, paper.paperId)
 
   const blocks = useQuery<Page<PaperBlock>>(
@@ -620,11 +633,6 @@ function PaperQuickDrawer({ paper, onClose }: { paper: Paper; onClose: () => voi
           <ScanText size={13.5} aria-hidden="true" />{paper.status === "PUBLISHED" || paper.latestParseId ? "重新解析" : "开始解析"}
         </Button>
       )}
-      {!paper.archived && canJob("PUBLISH") && canPublish && (
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => run("PUBLISH")}>
-          <BookOpen size={13.5} aria-hidden="true" />导入全文
-        </Button>
-      )}
       {!paper.archived && canJob("MATCH") && !paper.matchedWorkId && (
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => run("MATCH")}>
           <Database size={13.5} aria-hidden="true" />匹配 OpenAlex
@@ -675,7 +683,7 @@ function PaperQuickDrawer({ paper, onClose }: { paper: Paper; onClose: () => voi
         blocks.error ? <Notice error>{blocks.error.message}</Notice> :
         blocks.loading && !blocks.data ? <Loading label="正在加载全文预览…" /> :
         !blocks.data?.total ? (
-          <Empty title="暂无已发布全文">完成文件解析并执行「导入全文」后即可预览结构化正文。</Empty>
+          <Empty title="暂无已发布全文">发起文件解析，解析成功后将自动发布结构化正文。</Empty>
         ) : (
           <div className="drawer-stack">
             <div className="drawer-section-title">

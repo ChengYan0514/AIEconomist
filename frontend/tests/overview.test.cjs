@@ -17,12 +17,14 @@ test("从总览计数进入论文库后，刷新及浏览器返回可恢复状�
   await page.goto(url)
   await login(page)
   await page.getByRole("heading", { name: "总览", exact: true }).waitFor()
-  for (const label of ["待解析", "待导入全文", "处理失败", "已发布全文"]) {
-    await page.getByRole("link", { name: new RegExp("^" + label + " [\\d,]+$") }).waitFor()
+  const papers = page.getByRole("region", { name: "全文处理状态" })
+  for (const label of ["待解析", "处理失败", "已发布全文"]) {
+    await papers.getByRole("link", { name: new RegExp("^" + label + " [\\d,]+$") }).waitFor()
   }
-  const published = page.getByRole("link", { name: /已发布全文/ })
+  assert.equal(await papers.getByRole("link", { name: /待导入全文/ }).count(), 0)
+  const published = papers.getByRole("link", { name: /已发布全文/ })
   await published.click()
-  const status = page.getByLabel("处理状态")
+  const status = page.getByLabel("处理状态", { exact: true })
   assert.equal(new URL(page.url()).searchParams.get("status"), "PUBLISHED")
   await status.waitFor()
   assert.equal(await status.inputValue(), "PUBLISHED")
@@ -39,6 +41,10 @@ test("从总览计数进入论文库后，刷新及浏览器返回可恢复状�
   await page.getByRole("button", { name: "重置", exact: true }).click()
   assert.equal(new URL(page.url()).searchParams.has("status"), false)
   assert.equal(await status.inputValue(), "")
+  await page.goto(url + "/papers?status=READY")
+  await page.getByText(/系统已切换为「解析即发布」/).waitFor()
+  await page.getByRole("button", { name: "清空状态筛选", exact: true }).click()
+  assert.equal(new URL(page.url()).searchParams.has("status"), false)
   await page.getByRole("link", { name: "AI Economist 首页" }).click()
   await page.getByRole("heading", { name: "总览", exact: true }).waitFor()
 }))
@@ -81,7 +87,7 @@ test("近期任务保留创建顺序并按角色开放详情", () => withBrowser
   viewer.on("request", (request) => requests.push(new URL(request.url()).pathname))
   await viewer.reload()
   await viewer.getByRole("heading", { name: "总览", exact: true }).waitFor()
-  await viewer.getByRole("link", { name: /已发布全文/ }).waitFor()
+  await viewer.getByRole("region", { name: "全文处理状态" }).getByRole("link", { name: /已发布全文/ }).waitFor()
   assert.equal(await viewer.getByRole("heading", { name: "近期任务" }).count(), 0)
   assert.equal(await viewer.getByRole("link", { name: "导出 CSV" }).count(), 0)
   assert.equal(await viewer.getByRole("link", { name: "系统状态" }).count(), 0)
@@ -105,7 +111,7 @@ test("计数加载、失败和零篇分别显示，重试只请求失败的计�
     const { searchParams } = new URL(route.request().url())
     const status = searchParams.get("status")
     counts.push(status)
-    if (status !== "READY") return route.continue()
+    if (status !== "FAILED") return route.continue()
     await waitForFailure
     return fail ? route.fulfill({ status: 503, json: { message: "暂时无法完成操作" } }) :
       route.fulfill({ status: 200, json: { items: [], page: 0, size: 1, total: 0 } })
@@ -122,16 +128,16 @@ test("计数加载、失败和零篇分别显示，重试只请求失败的计�
   assert.equal(await papers.getByRole("alert").count(), 0)
 
   release()
-  const retry = papers.getByRole("button", { name: "重试待导入全文计数" })
+  const retry = papers.getByRole("button", { name: "重试处理失败计数" })
   await retry.waitFor()
   await papers.getByRole("alert").getByText("计数加载失败", { exact: true }).waitFor()
-  assert.equal(await papers.getByRole("link", { name: /待导入全文/ }).count(), 0)
+  assert.equal(await papers.getByRole("link", { name: /处理失败/ }).count(), 0)
   const before = counts.length
   fail = false
   await retry.focus()
   await page.keyboard.press("Enter")
-  await papers.getByRole("link", { name: "待导入全文 0", exact: true }).waitFor()
-  assert.deepEqual(counts.slice(before), ["READY"])
+  await papers.getByRole("link", { name: "处理失败 0", exact: true }).waitFor()
+  assert.deepEqual(counts.slice(before), ["FAILED"])
   assert.equal(await papers.getByRole("alert").count(), 0)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
 }))

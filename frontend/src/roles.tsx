@@ -155,6 +155,8 @@ function RoleEditor({ role, groups, reload }: { role?: RoleDetail; groups: Permi
             {requires.length > 0 && <small id={"requires-" + code}>
               依赖：{requires.map((required) => labels.get(required)).join("、")}
               {code === "PAPER_WRITE" && <><br /><span>ZIP 批量导入还需要「{labels.get("JOB_READ")}」。</span></>}
+              {code === "PDF_PARSE" && <><br /><span>解析成功后自动发布全文，无需再授予全文导入权限；查阅正文仍需「{labels.get("CONTENT_READ")}」。</span></>}
+              {code === "FULL_TEXT_IMPORT" && <><br /><span>仅用于全文向量化、对账和移除，不再用于单独发布全文。</span></>}
             </small>}
           </div>)}</div>
       </div>)}

@@ -262,7 +262,7 @@ function JournalCard({ journal, selected, onOpen }: { journal: JournalSummary; s
         <PipelineBar journal={journal} />
         <div className="journal-stage-tags">
           <span className="stage-dot-label is-green">已发布 {journal.publishedCount.toLocaleString()}</span>
-          {journal.readyCount > 0 && <span className="stage-dot-label is-amber">待导入 {journal.readyCount.toLocaleString()}</span>}
+          {journal.readyCount > 0 && <span className="stage-dot-label is-amber">历史待发布 {journal.readyCount.toLocaleString()}</span>}
           {journal.unprocessedCount > 0 && <span className="stage-dot-label is-neutral">待解析 {journal.unprocessedCount.toLocaleString()}</span>}
           {journal.failedCount > 0 && <span className="stage-dot-label is-red">失败 {journal.failedCount.toLocaleString()}</span>}
           {pending === 0 && journal.failedCount === 0 && journal.publishedCount === journal.totalPapers &&
@@ -318,7 +318,7 @@ export function PipelineBar({ journal }: { journal: Pick<JournalSummary, "totalP
   const total = Math.max(journal.totalPapers, 1)
   const segments = [
     { key: "published", count: journal.publishedCount, cls: "seg-published", label: "已发布全文" },
-    { key: "ready", count: journal.readyCount, cls: "seg-ready", label: "待导入全文" },
+    { key: "ready", count: journal.readyCount, cls: "seg-ready", label: "历史待发布" },
     { key: "unprocessed", count: journal.unprocessedCount, cls: "seg-unprocessed", label: "待解析" },
     { key: "failed", count: journal.failedCount, cls: "seg-failed", label: "处理失败" },
     { key: "unsupported", count: journal.unsupportedCount, cls: "seg-unsupported", label: "暂不支持" },
@@ -399,12 +399,9 @@ function JournalDrawer({ sourceId, onClose }: { sourceId: string; onClose: () =>
               <span className="muted text-xs">已发布 {pct(journal.publishedCount, journal.totalPapers)}% · 点击任一阶段筛查</span>
             </div>
             <PipelineBar journal={journal} />
-            <div className="drawer-status-grid is-four">
+            <div className="drawer-status-grid is-three">
               <a className="drawer-stat-tile" data-tone="green" href={"/papers" + params({ sourceId: journal.sourceId, status: "PUBLISHED" })} onClick={onClose}>
                 <span>已发布全文</span><strong>{journal.publishedCount.toLocaleString()}</strong>
-              </a>
-              <a className="drawer-stat-tile" data-tone="amber" href={"/papers" + params({ sourceId: journal.sourceId, status: "READY" })} onClick={onClose}>
-                <span>待导入全文</span><strong>{journal.readyCount.toLocaleString()}</strong>
               </a>
               <a className="drawer-stat-tile" data-tone="neutral" href={"/papers" + params({ sourceId: journal.sourceId, status: "UNPROCESSED" })} onClick={onClose}>
                 <span>待解析</span><strong>{journal.unprocessedCount.toLocaleString()}</strong>
@@ -413,6 +410,13 @@ function JournalDrawer({ sourceId, onClose }: { sourceId: string; onClose: () =>
                 <span>处理失败</span><strong>{journal.failedCount.toLocaleString()}</strong>
               </a>
             </div>
+            {journal.unsupportedCount > 0 && (
+              <div className="drawer-sub-links">
+                <a href={"/papers" + params({ sourceId: journal.sourceId, status: "UNSUPPORTED" })} onClick={onClose}>
+                  格式暂不支持 {journal.unsupportedCount.toLocaleString()}
+                </a>
+              </div>
+            )}
           </section>
 
           <section>

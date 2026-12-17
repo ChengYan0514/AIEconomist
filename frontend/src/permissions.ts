@@ -35,11 +35,11 @@ export const Permissions = createContext<Permission[]>([])
 export function usePermissions() {
   const permissions = useContext(Permissions)
   const can = (permission: Permission) => permissions.includes(permission)
-  const canJob = (kind: JobKind) => can("JOB_READ") && can(jobPermissions[kind])
+  const canJob = (kind: JobKind) => kind !== "PUBLISH" && can("JOB_READ") && can(jobPermissions[kind])
   return {
     can,
     canJob,
-    canProcess: canJob("PARSE") || canJob("PUBLISH") || canJob("MATCH") || canJob("VECTORIZE"),
+    canProcess: canJob("PARSE") || canJob("MATCH") || canJob("VECTORIZE"),
     hasAdminAccess: hasAdminPermission(permissions),
   }
 }

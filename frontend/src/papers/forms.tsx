@@ -119,7 +119,7 @@ export function ReplaceOriginal({ paper, close, done }: { paper: Paper; close: (
     } catch (reason) { setError(errorMessage(reason)) }
     finally { setBusy(false) }
   }
-  return <Modal title="更换原件" description="新原件需要重新解析和导入全文。" onClose={close}>
+  return <Modal title="更换原件" description="新原件需要重新解析，解析成功后将自动发布全文。" onClose={close}>
     <form className="modal-body form-stack" onSubmit={submit}>
       {error && <Notice error>{error}</Notice>}
       <UploadField name="file" accept=".pdf,application/pdf" label="选择新的 PDF" description="单个文件最多 100 MiB" />
@@ -130,7 +130,7 @@ export function ReplaceOriginal({ paper, close, done }: { paper: Paper; close: (
 
 export function ProcessPapers({ ids, defaultSourceId = "", close }: { ids: string[]; defaultSourceId?: string; close: () => void }) {
   const { canJob } = usePermissions()
-  const stages = (["PARSE", "PUBLISH", "MATCH", "VECTORIZE"] as const).filter(canJob)
+  const stages = (["PARSE", "MATCH", "VECTORIZE"] as const).filter(canJob)
   const [kind, setKind] = useState<JobKind>(stages[0] ?? "VECTORIZE")
   const [byRange, setByRange] = useState(ids.length === 0)
   const [source, setSource] = useState(defaultSourceId)
@@ -143,9 +143,10 @@ export function ProcessPapers({ ids, defaultSourceId = "", close }: { ids: strin
     const from = fields.get("yearFrom")
     const to = fields.get("yearTo")
     const scope = byRange ? { sourceId: source, yearFrom: from ? Number(from) : undefined, yearTo: to ? Number(to) : undefined } : { paperIds: ids }
+    const payload = kind === "VECTORIZE" ? { kind, ...scope, force } : { kind, ...scope }
     setBusy(true); setError("")
     try {
-      const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify({ kind, ...scope, force }) })
+      const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify(payload) })
       close()
       navigate(jobPath(job.jobId))
     } catch (reason) { setError(errorMessage(reason)) }
@@ -155,6 +156,7 @@ export function ProcessPapers({ ids, defaultSourceId = "", close }: { ids: strin
     <form className="modal-body form-stack" onSubmit={submit}>
       {error && <Notice error>{error}</Notice>}
       <label>处理阶段<select className="field" name="kind" value={kind} onChange={(event) => setKind(event.target.value as JobKind)}>{stages.map((kind) => <option key={kind} value={kind}>{jobKinds[kind]}</option>)}</select></label>
+      {kind === "PARSE" && <p className="muted text-xs m-0">解析成功后将自动发布全文；相同 PDF 与解析配置会自动复用已有核验产物。</p>}
       {kind === "VECTORIZE" && <label className="flex gap-2 items-center"><input type="checkbox" name="force" />强制重算已有向量</label>}
       <div className="segmented">
         <button type="button" aria-pressed={!byRange} onClick={() => setByRange(false)} disabled={!ids.length}>所选论文 {ids.length > 0 && <>({ids.length})</>}</button>

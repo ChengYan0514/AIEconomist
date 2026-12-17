@@ -2682,6 +2682,9 @@ a.overview-cell:hover .overview-arrow { transform: translate(2px, -2px); color: 
   gap: 8px;
   margin-top: 8px;
 }
+.drawer-status-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .drawer-status-grid.is-four {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -2697,6 +2700,7 @@ a.overview-cell:hover .overview-arrow { transform: translate(2px, -2px); color: 
   transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
   min-width: 0;
 }
+.drawer-status-grid.is-three .drawer-stat-tile,
 .drawer-status-grid.is-four .drawer-stat-tile {
   flex-direction: column;
   align-items: flex-start;
@@ -3918,6 +3922,7 @@ a.overview-cell:hover .overview-arrow { transform: translate(2px, -2px); color: 
   .drawer { max-height: 100dvh; border: 0; border-left: 1px solid var(--border); border-radius: 0; }
   .drawer-md,
   .drawer-lg { width: 100vw; }
+  .drawer-status-grid.is-three,
   .drawer-status-grid.is-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

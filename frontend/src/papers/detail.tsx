@@ -53,7 +53,6 @@ export function PaperDetail({ id }: { id: string }) {
     result.reload()
     setDialog(null)
   }
-  const canPublish = paper.status === "READY" || (paper.latestParseId && paper.latestParseId !== paper.publishedParseId)
   const safeUrl = paper.url && /^https?:\/\//i.test(paper.url) ? paper.url : null
   const displayTitle = isUnparsedPaperTitle(paper.title, paper.paperId) ? "标题待解析" : paper.title!
   return <>
@@ -107,10 +106,12 @@ export function PaperDetail({ id }: { id: string }) {
             <div><span>原件修订</span><strong className="tabular-nums">Rev. {paper.revision}</strong></div>
             <div><span>最近更新</span><strong className="tabular-nums">{dateLabel(paper.updatedAt)}</strong></div>
           </div>
-          {!paper.archived && (canJob("PARSE") || canJob("PUBLISH")) && <div className="card-actions">
-            {canJob("PARSE") && <Button type="button" variant={canPublish ? "outline" : "default"} disabled={busy || !paper.hasOriginal || paper.originalType !== "PDF"} onClick={() => start("PARSE")}><ScanText size={15} aria-hidden="true" />{paper.status === "PUBLISHED" || paper.latestParseId ? "重新解析" : "开始解析"}</Button>}
-            {canJob("PUBLISH") && <Button type="button" variant={canPublish ? "default" : "outline"} disabled={busy || !canPublish} onClick={() => start("PUBLISH")}><BookOpen size={15} aria-hidden="true" />导入全文</Button>}
-          </div>}
+          {!paper.archived && canJob("PARSE") && <>
+            <div className="card-actions">
+              <Button type="button" variant="default" disabled={busy || !paper.hasOriginal || paper.originalType !== "PDF"} onClick={() => start("PARSE")}><ScanText size={15} aria-hidden="true" />{paper.status === "PUBLISHED" || paper.latestParseId ? "重新解析" : "开始解析"}</Button>
+            </div>
+            <p className="muted text-xs mt-2 mb-0">解析成功后将自动发布全文；相同 PDF 与解析配置自动复用已有核验产物。</p>
+          </>}
         </section>
         <section className="panel detail-card">
           <div className="detail-card-title"><Database size={16} strokeWidth={1.7} aria-hidden="true" /><h2>OpenAlex 关联</h2></div>
@@ -125,7 +126,11 @@ export function PaperDetail({ id }: { id: string }) {
     {canWrite && dialog === "edit" && <MetadataForm paper={paper} close={() => setDialog(null)} done={changed} />}
     {canWrite && dialog === "replace" && <ReplaceOriginal paper={paper} close={() => setDialog(null)} done={changed} />}
     {canWrite && dialog === "archive" && <Modal title={paper.archived ? "恢复这篇论文？" : "归档这篇论文？"}
-      description={paper.archived ? "论文会重新出现在论文库。" : "归档后仍可在归档视图查看和恢复，原件与全文会保留。"}
+      description={paper.archived
+        ? (paper.status === "READY"
+          ? "恢复论文时将校验并自动发布该记录的历史待发布全文；若校验失败将保持归档。"
+          : "论文会重新出现在论文库。")
+        : "归档后仍可在归档视图查看和恢复，原件与全文会保留。"}
       onClose={() => { setError(""); setDialog(null) }}>
       <div className="modal-body form-stack">{error && <Notice error>{error}</Notice>}
         <div className="modal-actions"><Button type="button" variant="outline" onClick={() => { setError(""); setDialog(null) }}>取消</Button><Button type="button" disabled={busy} onClick={statusChange}>{paper.archived ? "恢复" : "确认归档"}</Button></div>
@@ -193,7 +198,7 @@ function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: bool
 
     {status === "PREREQUISITE_MISSING" && (
       <p className="muted text-sm leading-relaxed">
-        前置未完成：需先关联 OpenAlex 作品并完成全文解析导入发布，方可进行因果声明抽取。
+        前置未完成：需先关联 OpenAlex 作品并完成全文解析发布，方可进行因果声明抽取。
       </p>
     )}
 
@@ -357,7 +362,7 @@ function Reader({ path, revision }: { path: string; revision: number }) {
   const blocks = useQuery<Page<PaperBlock>>(path + "/blocks" + params({ page, size, revision }))
   if (blocks.error) return <div className="p-5"><Notice error>{blocks.error.message}</Notice></div>
   if (!blocks.data) return <Loading label="正在加载全文…" />
-  if (!blocks.data.total) return <Empty title="还没有可阅读的全文">{canJob("PUBLISH") && "解析完成后，使用「导入全文」发布内容。"}</Empty>
+  if (!blocks.data.total) return <Empty title="还没有可阅读的全文">{canJob("PARSE") && "发起「开始解析」，解析成功后将自动发布结构化全文。"}</Empty>
 
   const items = blocks.data.items
   const headings = items.filter((block) => block.type === "title" && block.text)

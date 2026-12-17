@@ -168,6 +168,8 @@ export interface JobItem {
     incomplete?: number
     elapsedMs?: number
     paperId?: string
+    parseId?: string
+    cacheHit?: boolean
   } | null
   preflight: OriginalPreflight | null
 }
