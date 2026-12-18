@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.paperflow.adapters.persistence.PaperMapper">
+    <resultMap id="core" type="com.paperflow.paper.model.Paper"/>
+    <resultMap id="paperDetail" type="com.paperflow.library.PaperDetail">
+        <constructor>
+            <arg resultMap="core" javaType="com.paperflow.paper.model.Paper"/>
+            <arg column="status" javaType="com.paperflow.paper.model.PaperStatus"/>
+            <arg column="causal_status" javaType="com.paperflow.paper.model.CausalStatus"/>
+            <arg column="causal_claim_count" javaType="_int"/>
+            <arg column="vector_status" javaType="com.paperflow.vector.model.VectorStatus"/>
+            <arg column="vector_chunk_count" javaType="java.lang.Integer"/>
+            <arg column="vectorized_at" javaType="java.time.OffsetDateTime"/>
+        </constructor>
+    </resultMap>
     <sql id="order">p.updated_at DESC NULLS LAST, p.paper_id</sql>
     <sql id="candidateFilters">
         WHERE true
@@ -145,20 +157,12 @@
         LEFT JOIN ${schema}.sources os ON os.id = p.source_id
         <include refid="causalJoins"><property name="rows" value="paper_statuses"/></include>
     </sql>
-    <select id="getWithClaims" resultType="com.paperflow.paper.model.Paper">
+    <select id="getWithClaims" resultMap="paperDetail">
         <bind name="details" value="true"/>
         WITH candidates AS (<include refid="candidates"/> WHERE p.paper_id = #{id})
         <include refid="details"/>
     </select>
-    <select id="getManyWithClaims" resultType="com.paperflow.paper.model.Paper">
-        <bind name="details" value="true"/>
-        WITH candidates AS (
-            <include refid="candidates"/> WHERE p.paper_id IN
-            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-        )
-        <include refid="details"/>
-    </select>
-    <select id="listWithClaims" resultType="com.paperflow.paper.model.Paper">
+    <select id="listWithClaims" resultMap="paperDetail">
         <bind name="details" value="true"/>
         <bind name="needsStatus" value="filter.status != null or filter.causalStatus != null or filter.vectorStatus != null"/>
         <include refid="filterCtes"/>
@@ -217,7 +221,7 @@
         <include refid="filterCtes"/>
         SELECT count(*) <include refid="filteredPapers"/>
     </select>
-    <select id="activeStatusCounts" resultType="com.paperflow.paper.manage.PaperStore$StatusCount">
+    <select id="activeStatusCounts" resultType="com.paperflow.library.PaperQueryStore$StatusCount">
         WITH candidates AS (
             SELECT paper_id, file_revision AS revision, legacy_status, published_parse_id, latest_parse_id, original_type, false AS archived
             FROM v2_paper WHERE archived_at IS NULL
@@ -270,8 +274,20 @@
                 #{data.url}, #{data.provider}, #{file.name}, #{file.path}, #{file.type}, #{file.size}, 1, #{file.sha256})
         ON CONFLICT (paper_id) DO NOTHING
     </insert>
-    <select id="lock" resultType="int">
-        SELECT 1 FROM v2_paper WHERE paper_id = #{id} FOR UPDATE
+    <sql id="corePaper">
+        SELECT p.paper_id, p.legacy, p.source_id, os.display_name AS source_name, p.publication_year AS year,
+               p.title, p.authors, p.doi, p.landing_url AS url, p.provider, p.original_name, p.original_path,
+               p.original_type, p.original_size, p.file_revision AS revision, p.record_version AS version,
+               (p.archived_at IS NOT NULL) AS archived, p.matched_work_id, p.latest_parse_id, p.published_parse_id,
+               p.updated_at
+        FROM v2_paper p LEFT JOIN ${schema}.sources os ON os.id = p.source_id
+        WHERE p.paper_id = #{id}
+    </sql>
+    <select id="get" resultMap="core">
+        <include refid="corePaper"/>
+    </select>
+    <select id="lock" resultMap="core" flushCache="true" useCache="false">
+        <include refid="corePaper"/> FOR UPDATE OF p
     </select>
     <update id="edit">
         UPDATE v2_paper SET source_id = #{data.sourceId}, publication_year = #{data.year},

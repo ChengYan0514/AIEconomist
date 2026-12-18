@@ -1,19 +1,17 @@
 package com.paperflow.adapters.persistence;
 
 import com.paperflow.causal.graph.CausalFactReader;
+import com.paperflow.causal.model.CausalUnavailable;
 import com.paperflow.causal.graph.CausalReadModelStore;
-import com.paperflow.paper.manage.PaperStore;
-import com.paperflow.paper.manage.PaperJobTarget;
-import com.paperflow.paper.model.Paper;
+import com.paperflow.library.PaperDetail;
+import com.paperflow.library.PaperQueryStore;
 import com.paperflow.paper.model.PaperCsvRow;
-import com.paperflow.paper.model.PaperFilter;
-import com.paperflow.paper.model.PaperMetadata;
-import com.paperflow.paper.model.StoredOriginal;
+import com.paperflow.library.PaperFilter;
 
 import java.util.List;
 import java.util.function.Consumer;
 
-public final class RemoteCausalPaperStore implements PaperStore {
+public final class RemoteCausalPaperStore implements PaperQueryStore {
     private final PaperMapper mapper;
     private final CausalPaperStatistics statistics;
     private final boolean separate;
@@ -30,23 +28,29 @@ public final class RemoteCausalPaperStore implements PaperStore {
     }
 
     @Override
-    public Paper get(String schema, String id) {
+    public PaperDetail get(String schema, String id) {
         if (!separate) {
-            return statistics.projected() ? mapper.getWithClaims(schema, id, CausalClaimSnapshot.PROJECTED) : mapper.get(schema, id);
+            return statistics.projected() ? mapper.getWithClaims(schema, id, CausalClaimSnapshot.PROJECTED) : mapper.getWithClaims(schema, id, null);
         }
-        Paper paper = mapper.getWithClaims(schema, id, CausalClaimSnapshot.EMPTY);
-        if (paper == null || paper.matchedWorkId() == null || paper.matchedWorkId().isBlank()) return paper;
+        PaperDetail paper = mapper.getWithClaims(schema, id, CausalClaimSnapshot.EMPTY);
+        if (paper == null || paper.paper().matchedWorkId() == null || paper.paper().matchedWorkId().isBlank()) return paper;
         if (statistics.projected()) return mapper.getWithClaims(schema, id, CausalClaimSnapshot.PROJECTED);
-        return paper.withCausalClaims(statistics.count(paper.matchedWorkId()));
+        return paper.withCausalClaims(statistics.count(paper.paper().matchedWorkId()));
     }
 
     @Override
-    public List<Paper> getMany(String schema, List<String> ids) {
-        return mapper.getManyWithClaims(schema, ids, statistics.claims());
+    public PaperDetail afterWrite(String schema, String id) {
+        try {
+            return get(schema, id);
+        } catch (CausalUnavailable unavailable) {
+            // The write has committed. Omit optional statistics rather than reporting a failed mutation.
+            var local = mapper.getWithClaims(schema, id, CausalClaimSnapshot.EMPTY);
+            return local == null ? null : new PaperDetail(local.paper(), local.status(), null, 0, null, null, null);
+        }
     }
 
     @Override
-    public List<Paper> list(String schema, PaperFilter filter, long offset, int size) {
+    public List<PaperDetail> list(String schema, PaperFilter filter, long offset, int size) {
         return mapper.listWithClaims(schema, filter, offset, size, statistics.claims());
     }
 
@@ -67,19 +71,4 @@ public final class RemoteCausalPaperStore implements PaperStore {
     }
 
     @Override public List<StatusCount> activeStatusCounts() { return mapper.activeStatusCounts(); }
-
-    @Override public List<IdentityRow> atSourceYear(String sourceId, int year) { return mapper.atSourceYear(sourceId, year); }
-    @Override
-    public List<PaperJobTarget> jobTargets(String[] ids, String sourceId, Integer yearFrom, Integer yearTo, int limit, String kind) {
-        return mapper.jobTargets(ids, sourceId, yearFrom, yearTo, limit, kind);
-    }
-
-    @Override
-    public List<BatchIdentity> identities(List<SourceYear> ranges, String[] ids) { return mapper.identities(ranges, ids); }
-    @Override public boolean sourceExists(String schema, String sourceId) { return mapper.sourceExists(schema, sourceId); }
-    @Override public int add(String id, PaperMetadata data, StoredOriginal file) { return mapper.add(id, data, file); }
-    @Override public int lock(String id) { return mapper.lock(id); }
-    @Override public int edit(String id, PaperMetadata data) { return mapper.edit(id, data); }
-    @Override public int archive(String id, boolean archived) { return mapper.archive(id, archived); }
-    @Override public int replace(String id, StoredOriginal file) { return mapper.replace(id, file); }
 }

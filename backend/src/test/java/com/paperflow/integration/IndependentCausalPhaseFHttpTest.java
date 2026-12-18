@@ -145,6 +145,11 @@ class IndependentCausalPhaseFHttpTest {
             mvc.perform(get("/api/papers/legacy-001/blocks").session(admin))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.items[0].text").value("Existing published text"));
+            var version = main.queryForObject("SELECT record_version FROM v2_paper WHERE paper_id='legacy-001'", Long.class);
+            mvc.perform(http.write(post("/api/papers/legacy-001/archive").param("version", version.toString()), admin, null))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.archived").value(true))
+                    .andExpect(jsonPath("$.causalStatus").doesNotHaveJsonPath())
+                    .andExpect(jsonPath("$.causalClaimCount").doesNotHaveJsonPath());
             mvc.perform(get("/api/papers").session(admin)).andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.code").value("CAUSAL_DB_UNAVAILABLE"));
             mvc.perform(get("/api/journals").session(admin)).andExpect(status().isServiceUnavailable());

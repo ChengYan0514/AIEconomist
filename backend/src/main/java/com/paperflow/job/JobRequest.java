@@ -1,6 +1,5 @@
 package com.paperflow.job;
 
-import com.paperflow.paper.model.PaperFilter;
 import com.paperflow.paper.model.PaperMetadata;
 import java.util.List;
 
@@ -17,7 +16,7 @@ public record JobRequest(JobKind kind, List<String> paperIds, String sourceId, I
         }
         paperIds = ids.stream().distinct().toList();
         sourceId = sourceId == null || sourceId.isBlank() ? null : PaperMetadata.source(sourceId);
-        PaperFilter.validateYears(yearFrom, yearTo);
+        PaperMetadata.validateYears(yearFrom, yearTo);
         if (paperIds.isEmpty() == (sourceId == null) || (kind == JobKind.METADATA && sourceId == null)) {
             throw new IllegalArgumentException("请选择论文或一个期刊作为处理范围");
         }

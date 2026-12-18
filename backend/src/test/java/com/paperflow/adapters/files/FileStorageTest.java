@@ -1,8 +1,6 @@
 package com.paperflow.adapters.files;
 
-import com.paperflow.paper.model.CausalStatus;
 import com.paperflow.paper.model.Paper;
-import com.paperflow.paper.model.PaperStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -63,6 +61,6 @@ class FileStorageTest {
         return new Paper(id, legacy, "S123", "Test Journal", 2024, "Title", "Alice",
                 null, null, null, "paper.pdf", path, "PDF", (long) PDF.length,
                 revision, 1, false, null, null, null,
-                PaperStatus.UNPROCESSED, CausalStatus.PREREQUISITE_MISSING, 0, null, null, null, null);
+                null);
     }
 }

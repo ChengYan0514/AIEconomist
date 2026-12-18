@@ -3,14 +3,14 @@ package com.paperflow.adapters.web;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
 import com.paperflow.causal.model.CausalUnavailable;
-import com.paperflow.paper.manage.PaperService;
+import com.paperflow.library.PaperQueryService;
 import com.paperflow.paper.model.PaperCsvRow;
 import com.paperflow.vector.VectorSearchService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import com.paperflow.paper.model.PaperFilter;
+import com.paperflow.library.PaperFilter;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
 import org.springframework.http.HttpHeaders;
@@ -39,13 +39,13 @@ import java.util.concurrent.Semaphore;
 public class PaperCsvController {
     private static final CSVFormat FORMAT = CSVFormat.DEFAULT.builder()
             .setHeader("paper_id", "source_id", "year", "paper_title", "authors", "doi", "status").build();
-    private final PaperService papers;
+    private final PaperQueryService papers;
     private final AuditLog audit;
 
     private final VectorSearchService vectors;
     private final Semaphore exports;
 
-    public PaperCsvController(PaperService papers, AuditLog audit, VectorSearchService vectors,
+    public PaperCsvController(PaperQueryService papers, AuditLog audit, VectorSearchService vectors,
                               @Value("${paperflow.csv-export-concurrency}") int concurrency) {
         if (concurrency < 1) throw new IllegalArgumentException("CSV 导出并发上限必须大于零");
         this.vectors = vectors;

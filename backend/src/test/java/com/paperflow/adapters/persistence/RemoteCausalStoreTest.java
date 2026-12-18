@@ -4,8 +4,9 @@ import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.causal.graph.CausalFactReader.NamedCountRow;
 import com.paperflow.causal.graph.CausalFactReader.PaperSummaryRow;
 import com.paperflow.paper.model.CausalStatus;
+import com.paperflow.library.PaperDetail;
 import com.paperflow.paper.model.Paper;
-import com.paperflow.paper.model.PaperFilter;
+import com.paperflow.library.PaperFilter;
 import com.paperflow.paper.model.PaperStatus;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -36,9 +37,9 @@ class RemoteCausalStoreTest {
         assertThat(snapshot.counts()).containsExactly(3L, 7L);
 
         PaperMapper mapper = mock(PaperMapper.class);
-        var basePaper = new Paper("p1", false, "S1", "J", 2024, "Title", "Alice", null, null, null,
-                "a.pdf", "v2/a.pdf", "PDF", 10L, 1, 1, false, "W1", null, null,
-                PaperStatus.PUBLISHED, CausalStatus.NOT_EXTRACTED, 0, OffsetDateTime.now(), null, null, null);
+        var basePaper = new PaperDetail(new Paper("p1", false, "S1", "J", 2024, "Title", "Alice", null, null, null,
+                "a.pdf", "v2/a.pdf", "PDF", 10L, 1, 1, false, "W1", null, null, OffsetDateTime.now()),
+                PaperStatus.PUBLISHED, CausalStatus.NOT_EXTRACTED, 0, null, null, null);
         when(mapper.getWithClaims("s", "p1", CausalClaimSnapshot.EMPTY)).thenReturn(basePaper);
         when(facts.findPaperSummary("W1")).thenReturn(new PaperSummaryRow(3L, 2L, 3L));
 

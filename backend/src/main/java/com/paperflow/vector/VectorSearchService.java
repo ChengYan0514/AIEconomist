@@ -2,7 +2,7 @@ package com.paperflow.vector;
 
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
-import com.paperflow.paper.model.PaperFilter;
+import com.paperflow.paper.model.PaperMetadata;
 import com.paperflow.paper.model.PaperNotFound;
 import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.vector.model.VectorException;
@@ -35,7 +35,7 @@ public final class VectorSearchService {
             if (sourceId != null && sourceId.getBytes(StandardCharsets.UTF_8).length > 128) {
                 throw new IllegalArgumentException("出版来源 ID 过长");
             }
-            PaperFilter.validateYears(yearFrom, yearTo);
+            PaperMetadata.validateYears(yearFrom, yearTo);
         }
     }
 

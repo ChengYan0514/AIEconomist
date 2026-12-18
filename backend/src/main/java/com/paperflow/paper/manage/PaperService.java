@@ -8,7 +8,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,7 +19,6 @@ public final class PaperService {
     private final PaperStore papers;
     private final OriginalStorage files;
     private final TransactionTemplate transactions;
-    private final TransactionTemplate exportTransactions;
     private final String openalexSchema;
     private final AuditLog audit;
 
@@ -28,8 +26,6 @@ public final class PaperService {
         this.papers = papers;
         this.files = files;
         this.transactions = transactions;
-        this.exportTransactions = new TransactionTemplate(transactions.getTransactionManager());
-        this.exportTransactions.setReadOnly(true);
         this.openalexSchema = openalexSchema;
         this.audit = audit;
     }
@@ -38,25 +34,6 @@ public final class PaperService {
         Paper paper = papers.get(openalexSchema, id);
         if (paper == null) throw new PaperNotFound();
         return paper;
-    }
-
-    public List<Paper> list(PaperFilter filter, long offset, int limit) {
-        return papers.list(openalexSchema, filter, offset, limit);
-    }
-
-    public long count(PaperFilter filter) {
-        return papers.count(filter);
-    }
-
-    public Map<PaperStatus, Long> statusCounts() {
-        var counts = new EnumMap<PaperStatus, Long>(PaperStatus.class);
-        for (var status : PaperStatus.values()) counts.put(status, 0L);
-        papers.activeStatusCounts().forEach(row -> counts.put(row.status(), row.total()));
-        return counts;
-    }
-
-    public long export(PaperFilter filter, Consumer<PaperCsvRow> output) {
-        return exportTransactions.execute(status -> papers.export(openalexSchema, filter, output));
     }
 
     public List<PaperJobTarget> jobTargets(List<String> ids, String sourceId, Integer from, Integer to, int limit, String kind) {
@@ -172,12 +149,10 @@ public final class PaperService {
     }
 
     public Paper lock(String id, long expectedVersion) {
-        Paper before = get(id);
-        before.requireCurrent(expectedVersion);
-        papers.lock(id);
-        Paper after = get(id);
-        after.requireCurrent(expectedVersion);
-        return after;
+        Paper current = papers.lock(openalexSchema, id);
+        if (current == null) throw new PaperNotFound();
+        current.requireCurrent(expectedVersion);
+        return current;
     }
 
     public Paper lockCurrent(String id) {

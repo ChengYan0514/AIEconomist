@@ -5,7 +5,7 @@ import com.paperflow.account.model.AccountAccess;
 import com.paperflow.account.model.Permission;
 import com.paperflow.causal.graph.CausalOverview;
 import com.paperflow.causal.model.CausalOverviewStats;
-import com.paperflow.paper.manage.PaperService;
+import com.paperflow.library.PaperQueryService;
 import com.paperflow.paper.model.PaperStatus;
 import com.paperflow.vector.VectorSearchService;
 import com.paperflow.vector.model.VectorException;
@@ -25,11 +25,11 @@ import java.util.function.Supplier;
 @RestController
 public final class OverviewSummaryController {
     private static final Logger LOG = LoggerFactory.getLogger(OverviewSummaryController.class);
-    private final PaperService papers;
+    private final PaperQueryService papers;
     private final VectorSearchService vectors;
     private final CausalOverview causal;
 
-    public OverviewSummaryController(PaperService papers, VectorSearchService vectors, CausalOverview causal) {
+    public OverviewSummaryController(PaperQueryService papers, VectorSearchService vectors, CausalOverview causal) {
         this.papers = papers;
         this.vectors = vectors;
         this.causal = causal;

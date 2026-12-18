@@ -1,7 +1,7 @@
 package com.paperflow.paper;
 
 import com.paperflow.paper.model.CausalStatus;
-import com.paperflow.paper.model.PaperFilter;
+import com.paperflow.library.PaperFilter;
 import com.paperflow.paper.model.PaperStatus;
 import org.junit.jupiter.api.Test;
 

@@ -86,4 +86,12 @@ public record PaperMetadata(String sourceId, int year, String title, String auth
         }
         return text.isEmpty() ? null : text;
     }
+
+    public static void validateYears(Integer from, Integer to) {
+        if ((from != null && (from < 1000 || from > 9999)) ||
+                (to != null && (to < 1000 || to > 9999)) ||
+                (from != null && to != null && from > to)) {
+            throw new IllegalArgumentException("请选择有效的年份范围");
+        }
+    }
 }

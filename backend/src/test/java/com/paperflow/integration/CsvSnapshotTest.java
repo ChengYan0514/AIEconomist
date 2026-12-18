@@ -1,9 +1,9 @@
 package com.paperflow.integration;
 
 import com.paperflow.main.Paperflow;
-import com.paperflow.paper.manage.PaperService;
+import com.paperflow.library.PaperQueryService;
 import com.paperflow.paper.model.PaperCsvRow;
-import com.paperflow.paper.model.PaperFilter;
+import com.paperflow.library.PaperFilter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CsvSnapshotTest {
     private static WorkspaceFixture fixture;
     @Autowired JdbcTemplate jdbc;
-    @Autowired PaperService papers;
+    @Autowired PaperQueryService papers;
 
     @DynamicPropertySource
     static void configuration(DynamicPropertyRegistry properties) { fixture = WorkspaceFixture.configure(properties); }

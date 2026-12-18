@@ -2,7 +2,7 @@ package com.paperflow.adapters.web;
 
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
-import com.paperflow.paper.manage.PaperService;
+import com.paperflow.library.PaperQueryService;
 import com.paperflow.paper.model.PaperCsvRow;
 import com.paperflow.paper.model.PaperStatus;
 import com.paperflow.vector.VectorSearchService;
@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class PaperCsvControllerTest {
-    private final PaperService papers = mock(PaperService.class);
+    private final PaperQueryService papers = mock(PaperQueryService.class);
     private final AuditLog audit = mock(AuditLog.class);
     private final PaperCsvController controller = new PaperCsvController(papers, audit, mock(VectorSearchService.class), 1);
 

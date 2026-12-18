@@ -21,7 +21,7 @@ import com.paperflow.openalex.OpenAlexStore;
 import com.paperflow.paper.journal.JournalService;
 import com.paperflow.paper.journal.JournalStore;
 import com.paperflow.paper.manage.PaperService;
-import com.paperflow.paper.manage.PaperStore;
+import com.paperflow.library.PaperQueryService;
 import com.paperflow.settings.ServiceSettingsService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,12 +35,17 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    PaperService paperService(PaperMapper mapper, CausalFactReader causalFacts, CausalProperties causal,
-                              CausalReadModelStore projection,
-                              FileStorage files, TransactionTemplate transactions,
+    PaperService paperService(PaperMapper mapper, FileStorage files, TransactionTemplate transactions,
                               WorkspaceProperties config, AuditLog audit) {
-        PaperStore store = new RemoteCausalPaperStore(mapper, causalFacts, projection, causal.hasSeparateDatasource());
-        return new PaperService(store, files, transactions, config.openalexSchema(), audit);
+        return new PaperService(mapper, files, transactions, config.openalexSchema(), audit);
+    }
+
+    @Bean
+    PaperQueryService paperQueries(PaperMapper mapper, CausalFactReader facts, CausalProperties causal,
+                                   CausalReadModelStore projection, WorkspaceProperties config,
+                                   TransactionTemplate transactions) {
+        var store = new RemoteCausalPaperStore(mapper, facts, projection, causal.hasSeparateDatasource());
+        return new PaperQueryService(store, config.openalexSchema(), transactions);
     }
 
     @Bean
