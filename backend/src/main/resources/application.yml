@@ -68,6 +68,7 @@ paperflow:
     default-mode: ${PAPERFLOW_CAUSAL_DEFAULT_MODE:RAW}
     engine-url: ${PAPERFLOW_CAUSAL_ENGINE_URL:http://127.0.0.1:${PAPERFLOW_CAUSAL_ENGINE_PORT:18003}}
     request-timeout: ${PAPERFLOW_CAUSAL_TIMEOUT:PT1H}
+    sse-enabled: ${PAPERFLOW_CAUSAL_SSE_ENABLED:true}
     max-concurrency: ${PAPERFLOW_CAUSAL_CONCURRENCY:2}
     max-calls: ${PAPERFLOW_CAUSAL_MAX_CALLS:2000}
     max-batch-targets: ${PAPERFLOW_CAUSAL_MAX_BATCH_TARGETS:500}

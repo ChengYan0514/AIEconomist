@@ -77,6 +77,24 @@ class EnvConfigDriftTest {
                 "# PAPERFLOW_CAUSAL_REFRESH_MAX_WAIT_MS=60000");
     }
 
+    @Test
+    void causalTransportAndWorkerDefaultsAgreeAcrossDeploymentFiles() throws IOException {
+        Path root = findRepoRoot();
+        String spring = Files.readString(root.resolve("backend/src/main/resources/application.yml"));
+        String compose = Files.readString(root.resolve("compose.yaml"));
+        String sidecar = Files.readString(root.resolve("causal-engine/app.py"));
+        String example = Files.readString(root.resolve(".env.example"));
+        assertThat(spring).contains("${PAPERFLOW_CAUSAL_SSE_ENABLED:true}");
+        assertThat(example.lines()).contains("# PAPERFLOW_CAUSAL_SSE_ENABLED=true");
+        for (String entry : List.of("CAUSAL_ENGINE_MAX_WORKERS=2", "CAUSAL_ENGINE_WORKER_MODE=pool",
+                "CAUSAL_ENGINE_TASK_TIMEOUT_SECONDS=3600")) {
+            String[] parts = entry.split("=");
+            assertThat(example.lines()).contains("# " + entry);
+            assertThat(compose).contains("${" + parts[0] + ":-" + parts[1] + "}");
+            assertThat(sidecar).contains("os.environ.get(\"" + parts[0] + "\", \"" + parts[1] + "\")");
+        }
+    }
+
     private static void collectMatches(Path file, Pattern pattern, Set<String> target) throws IOException {
         Matcher matcher = pattern.matcher(Files.readString(file));
         while (matcher.find()) target.add(matcher.group(1));

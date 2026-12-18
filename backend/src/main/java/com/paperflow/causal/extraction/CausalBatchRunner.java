@@ -18,9 +18,7 @@ import java.util.concurrent.*;
 
 public final class CausalBatchRunner implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(CausalBatchRunner.class);
-    private static final List<String> KNOWN_CODES = List.of(
-            "LEGACY_DUPLICATE_RELATION", "PUBLICATION_HASH_CONFLICT", "INVALID_RESULT",
-            "INPUT_CHANGED", "NO_PUBLISHED_BLOCKS", "EXECUTION_TIMEOUT", "MODEL_CALL_BUDGET_EXCEEDED");
+    private static final Set<String> BARE_CODES = Set.of("CANCELLED", "INPUT_CHANGED");
 
     private final CausalBatchStore store;
     private final CausalExtractor extractor;
@@ -57,8 +55,7 @@ public final class CausalBatchRunner implements AutoCloseable {
     }
 
     public void cancel(UUID batchId) {
-        for (RunRow run : store.listActiveRuns(batchId)) {
-            if (run.status() == RunStatus.PUBLISHING) continue;
+        for (RunRow run : store.listCancelledEngineRuns(batchId)) {
             if (run.engineRunId() != null && !run.engineRunId().isBlank()) {
                 try { extractor.cancel(run.engineRunId()); }
                 catch (Exception ignored) { log.debug("Ignoring engine cancel error for {}", run.engineRunId()); }
@@ -70,8 +67,13 @@ public final class CausalBatchRunner implements AutoCloseable {
     public void reconcileOnStartup() {
         publisher.reconcilePublications(true);
         for (RunRow run : store.listInterruptedRuns()) {
-            store.markFailed(run.runId(), "INTERRUPTED", "服务重启导致运行中断，可重试继续", run.metricsJson());
-            store.finalizeBatchIfComplete(run.batchId());
+            BatchRow batch = store.findBatch(run.batchId());
+            if (batch != null && !batch.cancelled() && run.engineRunId() != null) {
+                if (inFlight.add(run.runId())) executor.submit(() -> executeRun(batch, run, "system"));
+            } else {
+                store.markFailed(run.runId(), "INTERRUPTED", "服务重启导致运行中断，可重试继续", run.metricsJson());
+                store.finalizeBatchIfComplete(run.batchId());
+            }
         }
     }
 
@@ -112,17 +114,18 @@ public final class CausalBatchRunner implements AutoCloseable {
     private EngineRunStatus obtainEngineResult(
             BatchRow batch, RunRow run, List<BlockExportRow> blocks, String inputHash
     ) throws IOException, InterruptedException {
+        if (run.status() == RunStatus.RUNNING) return awaitEngine(batch.batchId(), run, run.engineRunId());
         if (run.engineRunId() != null && !run.engineRunId().isBlank()) {
             EngineRunStatus existing = safePoll(run.engineRunId());
-            if (existing != null && "SUCCEEDED".equals(existing.status()) && existing.resultJson() != null) {
+            if (existing != null && (!existing.terminal() || "SUCCEEDED".equals(existing.status()))) {
                 store.markRunning(run.runId(), inputHash, run.engineRunId(), RunStage.PREPARE);
-                return existing;
+                return existing.terminal() ? existing : awaitEngine(batch.batchId(), run, run.engineRunId());
             }
         }
         String engineId = extractor.submit(run.runId(), run.workId(), batch.mode(), maxCalls.getAsInt(), run.engineRunId(), blocks);
         if (isCancelled(batch.batchId())) {
             extractor.cancel(engineId);
-            throw new InterruptedException("Cancelled");
+            throw new IllegalStateException("CANCELLED");
         }
         store.markRunning(run.runId(), inputHash, engineId, RunStage.PREPARE);
         publisher.emit(batch.batchId(), run, RunStatus.RUNNING, RunStage.PREPARE, RunMetrics.empty(), null);
@@ -130,34 +133,31 @@ public final class CausalBatchRunner implements AutoCloseable {
     }
 
     private EngineRunStatus awaitEngine(UUID batchId, RunRow run, String engineId) throws IOException, InterruptedException {
-        Instant deadline = Instant.now().plus(timeout);
-        RunStage lastStage = RunStage.PREPARE;
-        while (Instant.now().isBefore(deadline)) {
-            if (Thread.currentThread().isInterrupted() || isCancelled(batchId)) {
-                extractor.cancel(engineId);
-                throw new InterruptedException("Cancelled");
+        var stage = new java.util.concurrent.atomic.AtomicReference<>(run.stage());
+        var terminal = extractor.await(engineId, Instant.now().plus(timeout), () -> isCancelled(batchId), status -> {
+            RunStage current = RunStage.fromEngine(status.stage());
+            if (current != stage.getAndSet(current) && !status.terminal()) {
+                store.updateProgress(run.runId(), current, publisher.writeJson(status.usage()));
+                publisher.emit(batchId, run, RunStatus.RUNNING, current, status.usage(), null);
             }
-            EngineRunStatus status = extractor.poll(engineId);
-            RunStage stage = RunStage.fromEngine(status.stage());
-            if (stage != lastStage) {
-                lastStage = stage;
-                store.updateProgress(run.runId(), stage, publisher.writeJson(status.usage()));
-                publisher.emit(batchId, run, RunStatus.RUNNING, stage, status.usage(), null);
-            }
-            if ("SUCCEEDED".equals(status.status())) return status;
-            if ("CANCELLED".equals(status.status())) throw new InterruptedException("Engine cancelled");
-            if ("FAILED".equals(status.status())) {
-                String code = status.errorCode() == null || status.errorCode().isBlank() ? "ENGINE_FAILED" : status.errorCode();
-                throw new IllegalStateException(code + ": " + Objects.requireNonNullElse(status.errorMessage(), "引擎执行失败"));
-            }
-            TimeUnit.MILLISECONDS.sleep(400);
+        });
+        if (terminal == null) {
+            extractor.cancel(engineId);
+            if (isCancelled(batchId)) throw new IllegalStateException("CANCELLED");
+            throw new IllegalStateException("EXECUTION_TIMEOUT: 因果抽取超时，可重试复用已完成阶段");
         }
-        extractor.cancel(engineId);
-        throw new IllegalStateException("EXECUTION_TIMEOUT: 因果抽取超时，可重试复用已完成阶段");
+        return switch (terminal.status()) {
+            case "SUCCEEDED" -> terminal;
+            case "CANCELLED" -> throw new IllegalStateException("CANCELLED");
+            default -> throw new IllegalStateException(
+                    Objects.requireNonNullElse(terminal.errorCode(), "ENGINE_FAILED") + ": "
+                            + Objects.requireNonNullElse(terminal.errorMessage(), "引擎执行失败"));
+        };
     }
 
     private void handleFailure(UUID batchId, RunRow run, String actor, String code, String message) {
         if ("CANCELLED".equals(code) || isCancelled(batchId)) {
+            store.markCancelled(run.runId());
             publisher.emit(batchId, run, RunStatus.CANCELLED, run.stage(), RunMetrics.empty(), "CANCELLED");
             return;
         }
@@ -185,8 +185,7 @@ public final class CausalBatchRunner implements AutoCloseable {
             String prefix = message.substring(0, colon).strip();
             if (prefix.matches("[A-Z0-9_]{3,64}")) return prefix;
         }
-        for (String code : KNOWN_CODES) if (message.startsWith(code)) return code;
-        return null;
+        return BARE_CODES.contains(message) ? message : null;
     }
 
     @Override

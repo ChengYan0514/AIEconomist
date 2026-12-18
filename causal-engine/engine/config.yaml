@@ -16,6 +16,7 @@ models:
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api_key: 
     model: qwen3.7-text-embedding
+    # service_version: deployment revision for STW cache invalidation
 
 
 io:
@@ -122,4 +123,4 @@ map:
   batch_size: 20
   similarity_batch_size: 8192
   timeout: 600
-  max_retries: 3
+  warmup_max_calls: 2000

@@ -51,7 +51,9 @@ UI_MANAGED_VARS = {
     "VECTOR_EMBEDDING_API_KEY",
 }
 
-VECTOR_CHOICES = {
+CHOICES = {
+    "CAUSAL_ENGINE_WORKER_MODE": ("pool", "subprocess"),
+    "PAPERFLOW_CAUSAL_SSE_ENABLED": ("true", "false"),
     "PAPERFLOW_VECTOR_MILVUS_TRANSPORT": ("rest", "grpc"),
     "PAPERFLOW_VECTOR_EMBEDDING_ENCODING": ("float", "base64"),
 }
@@ -147,12 +149,16 @@ def check_local_env(
     if unknown:
         errors.append(f"{env_path.name} contains unknown keys (check spelling): {', '.join(unknown)}")
 
-    for key, choices in VECTOR_CHOICES.items():
+    for key, choices in CHOICES.items():
         if key in active and active[key] not in choices:
             errors.append(f"{env_path.name} requires {key} to be one of {', '.join(choices)}")
     for key, (minimum, maximum) in INTEGER_RANGES.items():
         if key in active and (not active[key].isdecimal() or not minimum <= int(active[key]) <= maximum):
             errors.append(f"{env_path.name} requires {key} in the range {minimum}–{maximum}")
+
+    engine_timeout = active.get("CAUSAL_ENGINE_TASK_TIMEOUT_SECONDS", "3600")
+    if not engine_timeout.isdecimal() or int(engine_timeout) < 1:
+        errors.append(f"{env_path.name} requires a positive CAUSAL_ENGINE_TASK_TIMEOUT_SECONDS")
 
     idle = active.get("PAPERFLOW_CAUSAL_REFRESH_IDLE_MS", "10000")
     max_wait = active.get("PAPERFLOW_CAUSAL_REFRESH_MAX_WAIT_MS", "60000")

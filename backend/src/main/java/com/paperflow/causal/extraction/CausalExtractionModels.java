@@ -84,7 +84,11 @@ public final class CausalExtractionModels {
     public record EngineRunStatus(
             String engineRunId, String status, String stage, RunMetrics usage,
             String resultJson, String errorCode, String errorMessage
-    ) {}
+    ) {
+        public boolean terminal() {
+            return "SUCCEEDED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status);
+        }
+    }
 
     public record ClaimPayloadRow(
             String paperId, String claimCause, String claimEffect, String claimHash,

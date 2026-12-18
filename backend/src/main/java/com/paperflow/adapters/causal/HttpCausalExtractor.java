@@ -17,7 +17,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 public final class HttpCausalExtractor implements CausalExtractor {
@@ -30,12 +33,23 @@ public final class HttpCausalExtractor implements CausalExtractor {
     private final ObjectMapper json;
     private final Duration timeout;
 
-    public HttpCausalExtractor(URI base, ObjectMapper json, Duration timeout) {
-        this.settings = null; this.fallbackBase = normalizeBase(base); this.json = json; this.timeout = timeout;
+    private final boolean sseEnabled;
+
+    public HttpCausalExtractor(URI base, ObjectMapper json, Duration timeout, boolean sseEnabled) {
+        this(null, normalizeBase(base), json, timeout, sseEnabled);
     }
 
-    public HttpCausalExtractor(Supplier<ServiceSettings> settings, ObjectMapper json, Duration timeout) {
-        this.settings = settings; this.fallbackBase = null; this.json = json; this.timeout = timeout;
+    public HttpCausalExtractor(Supplier<ServiceSettings> settings, ObjectMapper json, Duration timeout, boolean sseEnabled) {
+        this(settings, null, json, timeout, sseEnabled);
+    }
+
+    private HttpCausalExtractor(Supplier<ServiceSettings> settings, URI base, ObjectMapper json,
+                                Duration timeout, boolean sseEnabled) {
+        this.settings = settings;
+        this.fallbackBase = base;
+        this.json = json;
+        this.timeout = timeout;
+        this.sseEnabled = sseEnabled;
     }
 
     @Override
@@ -83,7 +97,7 @@ public final class HttpCausalExtractor implements CausalExtractor {
         body.put("maxCalls", maxCalls);
         if (resumeEngineRunId != null && !resumeEngineRunId.isBlank()) body.put("resumeEngineRunId", resumeEngineRunId);
         body.put("blocks", blocks);
-        Map<String, Object> modelConfig = buildModelConfig(current);
+        Map<String, Object> modelConfig = CausalEngineModelOverrides.from(current);
         if (!modelConfig.isEmpty()) body.put("modelConfig", modelConfig);
         var request = HttpRequest.newBuilder(baseUri(current).resolve("v1/runs"))
                 .timeout(Duration.ofSeconds(30))
@@ -97,22 +111,25 @@ public final class HttpCausalExtractor implements CausalExtractor {
 
     @Override
     public EngineRunStatus poll(String engineRunId) throws IOException, InterruptedException {
-        var request = HttpRequest.newBuilder(baseUri(null).resolve("v1/runs/" + encode(engineRunId)))
-                .timeout(Duration.ofSeconds(15)).GET().build();
-        JsonNode node = sendJson(request);
-        JsonNode usage = node.path("usage");
-        List<String> models = new ArrayList<>();
-        usage.path("modelVersions").forEach(m -> { if (m.isTextual()) models.add(m.asText()); });
-        RunMetrics metrics = new RunMetrics(
-                usage.path("claimCount").asInt(node.path("result").path("claimCount").asInt(0)),
-                usage.path("collisionCount").asInt(node.path("result").path("collisionCount").asInt(0)),
-                usage.path("calls").asInt(0),
-                usage.path("tokens").asInt(0),
-                List.copyOf(models));
-        String resultJson = node.hasNonNull("result") ? json.writeValueAsString(node.get("result")) : null;
-        return new EngineRunStatus(engineRunId, node.path("status").asText("RUNNING"),
-                node.path("stage").asText("PREPARE"), metrics, resultJson,
-                node.path("errorCode").asText(null), node.path("errorMessage").asText(null));
+        return readStatus(engineRunId, baseUri(null).resolve("v1/runs/" + encode(engineRunId)));
+    }
+
+    private EngineRunStatus readStatus(String runId, URI uri) throws IOException, InterruptedException {
+        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(15)).GET().build();
+        return CausalEngineRunResponse.decode(json, runId, sendJson(request));
+    }
+
+    @Override
+    public EngineRunStatus await(String runId, Instant deadline, BooleanSupplier cancelled,
+                                 Consumer<EngineRunStatus> progress) throws IOException, InterruptedException {
+        if (sseEnabled) {
+            URI base = baseUri(null);
+            String path = "v1/runs/" + encode(runId);
+            var events = new CausalRunEvents(client, json, runId, base.resolve(path + "/events"));
+            var terminal = events.await(deadline, cancelled, progress, () -> readStatus(runId, base.resolve(path)));
+            if (terminal != null) return terminal;
+        }
+        return CausalExtractor.super.await(runId, deadline, cancelled, progress);
     }
 
     @Override
@@ -159,31 +176,6 @@ public final class HttpCausalExtractor implements CausalExtractor {
 
     private static URI normalizeBase(URI uri) {
         return URI.create(uri.toString().replaceFirst("/+$", "") + "/");
-    }
-
-    private static Map<String, Object> buildModelConfig(ServiceSettings current) {
-        if (current == null) return Map.of();
-        Map<String, Object> cfg = new LinkedHashMap<>();
-        var chat = current.chat();
-        if (chat.configured() || !chat.apiKey().isBlank()) {
-            Map<String, Object> ch = modelSection(chat.baseUrl(), chat.model(), chat.apiKey());
-            ch.put("enableThinking", chat.enableThinking());
-            ch.put("thinkingStyle", chat.thinkingStyle().name());
-            cfg.put("chat", ch);
-        }
-        var emb = current.embedding();
-        if (emb.configured() || !emb.apiKey().isBlank()) {
-            cfg.put("embedding", modelSection(emb.baseUrl(), emb.model(), emb.apiKey()));
-        }
-        return cfg;
-    }
-
-    private static Map<String, Object> modelSection(String baseUrl, String model, String apiKey) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        if (!baseUrl.isBlank()) map.put("baseUrl", baseUrl);
-        if (!model.isBlank()) map.put("model", model);
-        if (!apiKey.isBlank()) map.put("apiKey", apiKey); else map.put("clearApiKey", true);
-        return map;
     }
 
     private JsonNode sendJson(HttpRequest request) throws IOException, InterruptedException {

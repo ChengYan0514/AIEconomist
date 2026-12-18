@@ -33,7 +33,7 @@ public interface CausalBatchStore {
     long countRunViews(UUID batchId, String statusFilter);
     RunRow findRun(UUID runId);
     List<RunRow> listQueuedRuns(UUID batchId);
-    List<RunRow> listActiveRuns(UUID batchId);
+    List<RunRow> listCancelledEngineRuns(UUID batchId);
     List<RunRow> listInterruptedRuns();
     void markRunning(UUID runId, String inputHash, String engineRunId, RunStage stage);
     void updateProgress(UUID runId, RunStage stage, String metricsJson);
@@ -45,6 +45,7 @@ public interface CausalBatchStore {
     void releasePublication(UUID runId, RunStatus status);
     void markSucceeded(UUID runId, String metricsJson);
     void markFailed(UUID runId, String errorCode, String errorMessage, String metricsJson);
+    void markCancelled(UUID runId);
     void dismissReview(UUID runId);
     boolean cancelBatch(UUID batchId);
     int requeueRetryable(UUID batchId);

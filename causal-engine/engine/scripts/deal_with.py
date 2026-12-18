@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from common import load_config, resolve_path
+if __package__:
+    from .common import load_config, resolve_path
+else:
+    from common import load_config, resolve_path
 
 
 def run(input_dir, output_dir, delete_dir=None):

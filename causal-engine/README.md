@@ -1,6 +1,6 @@
 # Causal Engine Sidecar
 
-原样包裹 `ClaimInEconomics` 因果抽取算法的无数据库 HTTP Sidecar 服务，供 AI Economist Java 后端通过 `PAPERFLOW_CAUSAL_ENGINE_URL` 对接。
+运行 `ClaimInEconomics` 因果抽取算法的无数据库 HTTP Sidecar 服务，供 AI Economist Java 后端通过 `PAPERFLOW_CAUSAL_ENGINE_URL` 对接。
 
 ## 本地启动
 
@@ -19,3 +19,11 @@ CAUSAL_CHAT_API_KEY=... CAUSAL_EMBEDDING_API_KEY=... \
 docker compose up -d --build causal-engine
 curl --fail http://127.0.0.1:18003/v1/health
 ```
+
+## 执行方式与回退
+
+默认启动两个常驻工作进程，由 `CAUSAL_ENGINE_MAX_WORKERS` 控制。每个进程一次处理一篇论文，单篇运行时限由 `CAUSAL_ENGINE_TASK_TIMEOUT_SECONDS` 控制，默认 3600 秒。设置 `CAUSAL_ENGINE_WORKER_MODE=subprocess` 可为每篇论文单独启动进程。设置 Java 的 `PAPERFLOW_CAUSAL_SSE_ENABLED=false` 可切换到状态轮询。
+
+切换镜像前，暂停提交并让当前版本的任务完成。为引擎保留工作目录，可继续读取终态和产物。新版本只复用指纹匹配的阶段检查点。同一任务恢复时，已预占的外呼计入累计预算。预热调用也计入总量，`map.warmup_max_calls` 另行限制预热次数。嵌入服务在相同端点和模型名下升级时，可在引擎 YAML 中更新 `models.embedding.service_version` 来重建 STW 矩阵。
+
+[ADR 0003](../docs/adr/0003-causal-engine-http-sidecar.md) 定义状态查询、SSE 重放及回退契约。

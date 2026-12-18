@@ -309,12 +309,16 @@ def _apply_cleaned_content(response: Any, cleaned: str) -> Any:
     return response
 
 
-def _is_bad_request(exc: Exception) -> bool:
+def _error_status(exc: Exception) -> int | None:
     status = getattr(exc, "status_code", None)
-    if status in (400, 422):
-        return True
-    text = str(exc).lower()
-    return "error code: 400" in text or "error code: 422" in text or "invalid_request_error" in text
+    if isinstance(status, int):
+        return status
+    match = re.search(r"\berror code: (\d{3})\b", str(exc), re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def _is_bad_request(exc: Exception) -> bool:
+    return _error_status(exc) in (400, 422)
 
 
 class ChatCompatAdapter:
@@ -399,18 +403,17 @@ class ChatCompatAdapter:
             return False
         msg = str(exc).lower()
         with self._lock:
-            if any(k in msg for k in ("response_format", "json_schema", "json_object", "structured output")):
-                if self.response_format_mode in ("json_schema_any", "json_schema_object"):
-                    self.response_format_mode = "json_object"
+            if "response_format" in sent_kw and any(k in msg for k in ("response_format", "json_schema", "json_object", "structured output")):
+                sent_format = sent_kw["response_format"].get("type")
+                if sent_format == "json_schema":
+                    if self.response_format_mode in ("json_schema_any", "json_schema_object"):
+                        self.response_format_mode = "json_object"
                     return True
-                if self.response_format_mode == "json_object":
-                    self.response_format_mode = "prompt_only"
-                    return True
-                if "response_format" in sent_kw:
+                if sent_format == "json_object":
                     self.response_format_mode = "prompt_only"
                     return True
 
-            if "max_completion_tokens" in msg and not self.use_max_completion_tokens:
+            if "max_completion_tokens" in msg and "max_tokens" in sent_kw and not self.use_max_completion_tokens:
                 self.use_max_completion_tokens = True
                 return True
 
@@ -418,7 +421,7 @@ class ChatCompatAdapter:
                 match = MAX_TOKENS_RANGE_RE.search(str(exc))
                 limit = int(match.group(1) or match.group(2)) if match else None
                 current = sent_kw.get("max_tokens") or sent_kw.get("max_completion_tokens")
-                if limit and (self.max_tokens_cap is None or limit < self.max_tokens_cap):
+                if limit and isinstance(current, int) and limit < current:
                     self.max_tokens_cap = limit
                     return True
                 if isinstance(current, int) and current > 8192 and (self.max_tokens_cap is None or self.max_tokens_cap > 8192):
@@ -452,6 +455,10 @@ class ChatCompatAdapter:
         return _apply_cleaned_content(response, cleaned)
 
 
+class EmbeddingBatchSizeRejected(RuntimeError):
+    pass
+
+
 class EmbeddingCompatAdapter:
     """Adapts OpenAI embeddings.create kwargs per provider profile with runtime HTTP 400 fallback."""
 
@@ -460,46 +467,71 @@ class EmbeddingCompatAdapter:
         self.send_encoding_format = bool(self.compat.get("send_encoding_format", True))
         self.max_batch_size: int | None = self.compat.get("max_batch_size")
 
-    def invoke(self, call_fn, raw_kw: dict[str, Any]) -> Any:
-        kw = dict(raw_kw)
+    def prepare(self, raw):
+        kw = dict(raw)
         if not self.send_encoding_format:
             kw.pop("encoding_format", None)
+        return kw
 
-        inputs = kw.get("input")
-        if isinstance(inputs, list) and self.max_batch_size and len(inputs) > self.max_batch_size:
-            return self._invoke_chunked(call_fn, kw, inputs, self.max_batch_size)
+    def downgrade_on_error(self, exc, sent):
+        if _is_bad_request(exc) and "encoding_format" in str(exc).lower() and "encoding_format" in sent:
+            self.send_encoding_format = False
+            return True
+        return False
 
-        try:
-            return call_fn(**kw)
-        except Exception as exc:
-            if not _is_bad_request(exc):
-                raise
-            msg = str(exc).lower()
-            if "encoding_format" in msg and "encoding_format" in kw and self.send_encoding_format:
-                self.send_encoding_format = False
-                kw.pop("encoding_format", None)
-                return self.invoke(call_fn, kw)
-            if isinstance(inputs, list) and len(inputs) > 1 and any(
-                k in msg for k in ("batch", "too many", "must be <=", "exceed", "input size", "max")
-            ):
-                new_limit = max(1, min(10, len(inputs) // 2))
-                self.max_batch_size = new_limit
-                return self._invoke_chunked(call_fn, kw, inputs, new_limit)
-            raise
+    def retry_or_split(self, exc, sent):
+        if self.downgrade_on_error(exc, sent):
+            return True
+        if self.batch_size_rejected(exc):
+            raise EmbeddingBatchSizeRejected("Embedding batch size rejected") from None
+        return False
 
-    def _invoke_chunked(self, call_fn, kw: dict[str, Any], inputs: list[Any], chunk_size: int) -> Any:
-        merged_data: list[Any] = []
-        total_tokens = 0
-        model_name = None
-        for idx in range(0, len(inputs), chunk_size):
-            sub_kw = {**kw, "input": inputs[idx : idx + chunk_size]}
-            res = call_fn(**sub_kw)
-            merged_data.extend(getattr(res, "data", []))
-            model_name = model_name or getattr(res, "model", None)
-            usage = getattr(res, "usage", None)
-            total_tokens += int(getattr(usage, "total_tokens", 0) or 0)
-        return SimpleNamespace(
-            data=merged_data,
-            model=model_name,
-            usage=SimpleNamespace(total_tokens=total_tokens),
+    @staticmethod
+    def batch_size_rejected(exc):
+        return isinstance(exc, EmbeddingBatchSizeRejected) or (
+            _is_bad_request(exc) and any(word in str(exc).lower() for word in ("batch", "too many", "input size"))
         )
+
+    def invoke(self, send, raw_kw, *, managed=False):
+        def send_once(raw):
+            if managed:
+                return send(raw)
+            kw = self.prepare(raw)
+            try:
+                return send(**kw)
+            except Exception as exc:
+                if self.downgrade_on_error(exc, kw):
+                    return send(**self.prepare(raw))
+                raise
+
+        inputs = raw_kw.get("input")
+        if not isinstance(inputs, list):
+            return send_once(raw_kw)
+
+        def chunks(items):
+            limit = self.max_batch_size
+            if limit and len(items) > limit:
+                for offset in range(0, len(items), limit):
+                    yield from chunks(items[offset : offset + limit])
+                return
+            try:
+                yield send_once({**raw_kw, "input": items})
+            except Exception as exc:
+                if not self.batch_size_rejected(exc):
+                    raise
+                if len(items) <= 1:
+                    raise RuntimeError("MODEL_PARAMETER_ERROR: embedding batch rejected") from None
+                self.max_batch_size = max(1, min(10, len(items) // 2))
+                yield from chunks(items)
+
+        data, tokens, model = [], 0, None
+        for response in chunks(inputs):
+            model = model or getattr(response, "model", None)
+            tokens += int(getattr(getattr(response, "usage", None), "total_tokens", 0) or 0)
+            indexed = response.data
+            if indexed and all(hasattr(item, "index") for item in indexed):
+                indexed = sorted(indexed, key=lambda item: item.index)
+                if [item.index for item in indexed] != list(range(len(indexed))):
+                    raise ValueError("Invalid embedding response order")
+            data.extend(indexed)
+        return SimpleNamespace(data=data, model=model, usage=SimpleNamespace(total_tokens=tokens))

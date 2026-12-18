@@ -1,25 +1,27 @@
-"""Thin HTTP sidecar wrapping the unmodified ClaimInEconomics algorithm (zero DB access)."""
+"""HTTP sidecar for per-paper causal extraction."""
 from __future__ import annotations
 
 import csv
-import hashlib
 import inspect
 import json
 import os
 import shutil
-import subprocess
-import sys
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
+
+from engine.process_workers import ProcessWorkers
+from engine.run_events import TERMINAL, after, append_event, parse_cursor, stream
+from engine.run_files import ALGORITHM_REVISION, atomic_json, redact, sha
 
 BASE_DIR = Path(__file__).resolve().parent
 ENGINE_DIR = BASE_DIR / "engine"
@@ -29,7 +31,8 @@ PROFILE_VERSION = os.environ.get("CAUSAL_PROFILE_VERSION", "1")
 DEFAULT_MAX_CALLS = int(os.environ.get("CAUSAL_MAX_CALLS", "2000"))
 MAX_WORKERS = max(1, int(os.environ.get("CAUSAL_ENGINE_MAX_WORKERS", "2")))
 RETENTION_SECONDS = max(3600, int(os.environ.get("CAUSAL_ENGINE_RETENTION_HOURS", "168")) * 3600)
-ALGORITHM_REVISION = "6f822017cb513604c4a9b778b13f75697bafead2"
+WORKER_MODE = os.environ.get("CAUSAL_ENGINE_WORKER_MODE", "pool")
+TASK_TIMEOUT = max(1, int(os.environ.get("CAUSAL_ENGINE_TASK_TIMEOUT_SECONDS", "3600")))
 
 ARTIFACT_PATHS: dict[str, str] = {
     "input.csv": "input.csv",
@@ -46,12 +49,6 @@ RESUME_ITEMS = (
     "stage0_input", "stage0_output", "stage1_input", "stage1_output",
     "final_claims.csv", "mapped_results.csv",
 )
-
-ALLOWED_ENV = (
-    "PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
-    "CAUSAL_CHAT_API_KEY", "CAUSAL_EMBEDDING_API_KEY",
-)
-
 
 class BlockInput(BaseModel):
     blockId: str
@@ -184,100 +181,131 @@ def _resolve_secret_env(model_override: ModelConfigOverride | None) -> dict[str,
     }
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _redact_file(path: Path, extra_secrets: list[str] | None = None) -> None:
-    if not path.is_file():
-        return
-    text = path.read_text(encoding="utf-8", errors="replace")
-    changed = False
-    secrets = [os.environ.get("CAUSAL_CHAT_API_KEY"), os.environ.get("CAUSAL_EMBEDDING_API_KEY")]
-    if extra_secrets:
-        secrets.extend(extra_secrets)
-    for secret in secrets:
-        if secret and secret != "EMPTY" and len(secret) >= 4 and secret in text:
-            text = text.replace(secret, "[REDACTED]")
-            changed = True
-    if changed:
-        path.write_text(text, encoding="utf-8")
+def _redact_file(path: Path, secrets) -> None:
+    if path.is_file():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        sanitized = redact(text, secrets)
+        if sanitized != text:
+            path.write_text(sanitized, encoding="utf-8")
 
 
 class RunManager:
-    def __init__(self, work_dir: Path, executor_fn=None) -> None:
-        self.work_dir = work_dir.resolve()
-        self.runs_dir = self.work_dir / "runs"
+    def __init__(self, work_dir: Path, executor_fn=None, *, mode=WORKER_MODE,
+                 max_workers=MAX_WORKERS, timeout=TASK_TIMEOUT) -> None:
+        self.runs_dir = work_dir.resolve() / "runs"
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
-        self.processes: dict[str, subprocess.Popen[Any]] = {}
-        self.cancelled: set[str] = set()
-        self.executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="causal-run")
-        self.executor_fn = executor_fn or self._run_subprocess
+        self.active = {}
+        self.listeners = {}
+        self.executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="causal-run")
+        self.workers = ProcessWorkers(max_workers, mode, timeout)
+        self.executor_fn = executor_fn
 
     def submit(self, req: RunRequest) -> str:
-        self._cleanup_expired()
         mode = "STANDARDIZED" if req.ingestionMode == "STANDARDIZED" else "PR_COMPAT"
-        engine_run_id = uuid.uuid4().hex
-        run_dir = self._run_dir(engine_run_id)
-        run_dir.mkdir(parents=True, exist_ok=True)
-        if req.resumeEngineRunId:
-            self._copy_resume(req.resumeEngineRunId, run_dir)
-        self._write_input_csv(run_dir / "input.csv", req.workId, req.blocks)
-        cfg_path = run_dir / "runtime_config.yaml"
-        cfg_path.write_text(
-            yaml.safe_dump(_load_effective_config(req.modelConfig), allow_unicode=True),
-            encoding="utf-8",
-        )
-        secret_env = _resolve_secret_env(req.modelConfig)
-        self._write_state(run_dir, {"status": "QUEUED", "stage": "PREPARE", "workId": req.workId, "createdAt": time.time()})
-        self.executor.submit(self._execute, engine_run_id, run_dir, cfg_path, req.workId, mode, req.maxCalls, secret_env)
-        return engine_run_id
+        engine_id = uuid.uuid4().hex
+        root = self._run_dir(engine_id)
+        root.mkdir(mode=0o700)
+        try:
+            self._write_input_csv(root / "input.csv", req.workId, req.blocks)
+            config = root / "runtime_config.yaml"
+            config.write_text(yaml.safe_dump(_load_effective_config(req.modelConfig)), encoding="utf-8")
+            task = {"root": str(root), "config": str(config), "work": req.workId, "mode": mode,
+                    "maxCalls": req.maxCalls, "secrets": _resolve_secret_env(req.modelConfig)}
+            with self.lock:
+                self._cleanup_expired()
+                if req.resumeEngineRunId:
+                    self._copy_resume(req, root)
+                self._write_state(root, {"status": "QUEUED", "stage": "PREPARE", "workId": req.workId,
+                                         "runId": req.runId, "createdAt": time.time()})
+                cancel = self.active[engine_id] = threading.Event()
+                try:
+                    self.executor.submit(self._execute, engine_id, root, task, cancel)
+                except RuntimeError:
+                    self.active.pop(engine_id, None)
+                    raise
+        except Exception:
+            shutil.rmtree(root)
+            raise
+        return engine_id
 
     def status(self, engine_run_id: str) -> dict[str, Any]:
-        run_dir = self._require_run_dir(engine_run_id)
-        state = self._read_json(run_dir / "state.json") or {"status": "FAILED", "stage": "PREPARE"}
-        progress = self._read_json(run_dir / "progress.json")
-        usage = self._read_json(run_dir / "usage.json") or {"calls": 0, "tokens": 0, "modelVersions": []}
-        result = self._read_json(run_dir / "result.json") if state.get("status") == "SUCCEEDED" else None
+        root = self._require_run_dir(engine_run_id)
+        state = self._read_json(root / "state.json") or {"status": "FAILED", "stage": "PREPARE"}
+        view = self._snapshot(root, state)
+        view["result"] = self._read_json(root / "result.json") if view["status"] == "SUCCEEDED" else None
+        return view
+
+    def _snapshot(self, root, state):
+        progress = self._read_json(root / "progress.json") or {}
+        usage = self._read_json(root / "usage.json") or {"calls": 0, "tokens": 0, "modelVersions": []}
+        status = state["status"]
         return {
-            "engineRunId": engine_run_id,
-            "status": state.get("status", "RUNNING"),
-            "stage": (progress or {}).get("phase", state.get("stage", "PREPARE")),
-            "usage": usage,
-            "result": result,
-            "errorCode": state.get("errorCode"),
-            "errorMessage": state.get("errorMessage"),
+            "engineRunId": root.name, "status": status,
+            "stage": state["stage"] if status == "SUCCEEDED" else progress.get("phase", state["stage"]),
+            "usage": usage, "errorCode": state.get("errorCode"), "errorMessage": state.get("errorMessage"),
         }
 
-    def cancel(self, engine_run_id: str) -> dict[str, Any]:
-        run_dir = self._require_run_dir(engine_run_id)
+    def event_replay(self, engine_id, cursor):
+        root = self._require_run_dir(engine_id)
         with self.lock:
-            self.cancelled.add(engine_run_id)
-            proc = self.processes.get(engine_run_id)
-        if proc and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        state = self._read_json(run_dir / "state.json") or {}
-        if state.get("status") in ("QUEUED", "RUNNING"):
-            state.update(status="CANCELLED", finishedAt=time.time())
-            self._write_state(run_dir, state)
+            state = self._read_json(root / "state.json")
+            if not state:
+                raise HTTPException(status_code=404, detail="Run not found")
+            if not state.get("events") or state["status"] not in TERMINAL:
+                self._write_state(root, state)
+            return after(state["events"], cursor), state["status"] in TERMINAL
+
+    def subscribe(self, engine_id, callback):
+        with self.lock:
+            self.listeners.setdefault(engine_id, set()).add(callback)
+
+    def unsubscribe(self, engine_id, callback):
+        with self.lock:
+            listeners = self.listeners[engine_id]
+            listeners.remove(callback)
+            if not listeners:
+                del self.listeners[engine_id]
+
+    def cancel(self, engine_run_id: str) -> dict[str, Any]:
+        root = self._require_run_dir(engine_run_id)
+        with self.lock:
+            state = self._read_json(root / "state.json") or {}
+            if state.get("status") in ("QUEUED", "RUNNING"):
+                (root / ".cancel").touch()
+                token = self.active.get(engine_run_id)
+                if token is not None:
+                    token.set()
+                state.update(status="CANCELLED", finishedAt=time.time())
+                self._write_state(root, state)
         return self.status(engine_run_id)
+
+    def reconcile_interrupted(self):
+        with self.lock:
+            for root in self.runs_dir.iterdir():
+                state = self._read_json(root / "state.json")
+                if state and state["status"] not in TERMINAL and root.name not in self.active:
+                    state.update(status="FAILED", finishedAt=time.time(), errorCode="WORKER_INTERRUPTED",
+                                 errorMessage="引擎进程中断，可重试复用已完成阶段")
+                    self._write_state(root, state)
+
+    def close(self):
+        with self.lock:
+            for engine_id, token in self.active.items():
+                (self._run_dir(engine_id) / ".cancel").touch()
+                token.set()
+        self.executor.shutdown(wait=True)
+        self.workers.close()
 
     def artifacts(self, engine_run_id: str) -> list[dict[str, Any]]:
         run_dir = self._require_run_dir(engine_run_id)
         items = []
         for name, rel in ARTIFACT_PATHS.items():
+            if not self._artifact_ready(run_dir, name):
+                continue
             path = (run_dir / rel).resolve()
             if path.is_file() and path.is_relative_to(run_dir):
-                items.append({"name": name, "sizeBytes": path.stat().st_size, "sha256": _sha256(path)})
+                items.append({"name": name, "sizeBytes": path.stat().st_size, "sha256": sha(path)})
         return items
 
     def artifact_path(self, engine_run_id: str, name: str) -> Path:
@@ -285,105 +313,94 @@ class RunManager:
             raise HTTPException(status_code=400, detail="Unsupported artifact name")
         run_dir = self._require_run_dir(engine_run_id)
         path = (run_dir / ARTIFACT_PATHS[name]).resolve()
-        if not path.is_relative_to(run_dir) or not path.is_file():
+        if not self._artifact_ready(run_dir, name) or not path.is_relative_to(run_dir) or not path.is_file():
             raise HTTPException(status_code=404, detail="Artifact not found")
-        if name == "worker.log":
-            _redact_file(path)
         return path
 
-    def _execute(
-        self,
-        engine_run_id: str,
-        run_dir: Path,
-        cfg_path: Path,
-        work_id: str,
-        mode: str,
-        max_calls: int,
-        secret_env: dict[str, str] | None = None,
-    ) -> None:
+    def _artifact_ready(self, root, name):
+        if name == "input.csv":
+            return True
         with self.lock:
-            if engine_run_id in self.cancelled:
-                self._write_state(run_dir, {"status": "CANCELLED", "stage": "PREPARE", "finishedAt": time.time()})
-                return
-        self._write_state(run_dir, {"status": "RUNNING", "stage": "PREPARE", "workId": work_id})
-        extra_secrets = list((secret_env or {}).values())
+            state = self._read_json(root / "state.json") or {}
+            if name == "result.json":
+                return state.get("status") == "SUCCEEDED"
+            if name == "worker.log" and not state.get("logReady", "runId" not in state):
+                return False
+            return root.name not in self.active and state.get("status") in TERMINAL
+
+    def _execute(self, engine_id, root, task, cancel):
+        outcome = {"status": "FAILED", "errorCode": "ENGINE_ERROR"}
+        log_ready = False
         try:
-            params = inspect.signature(self.executor_fn).parameters
-            if len(params) >= 7:
-                exit_code = self.executor_fn(engine_run_id, run_dir, cfg_path, work_id, mode, max_calls, secret_env or {})
-            else:
-                exit_code = self.executor_fn(engine_run_id, run_dir, cfg_path, work_id, mode, max_calls)
-            _redact_file(run_dir / "worker.log", extra_secrets)
-            _redact_file(run_dir / "error.json", extra_secrets)
             with self.lock:
-                was_cancelled = engine_run_id in self.cancelled
-            if was_cancelled:
-                self._write_state(run_dir, {"status": "CANCELLED", "stage": "PREPARE", "finishedAt": time.time()})
-            elif exit_code == 0 and (run_dir / "result.json").is_file():
-                self._write_state(run_dir, {"status": "SUCCEEDED", "stage": "DONE", "finishedAt": time.time()})
+                state = self._read_json(root / "state.json")
+                if cancel.is_set():
+                    return
+                state.update(status="RUNNING")
+                self._write_state(root, state)
+            if self.executor_fn is None:
+                code = self.workers.run(task, cancel)
             else:
-                err = self._read_json(run_dir / "error.json") or {}
-                code = self._classify_error(err.get("message", ""))
-                self._write_state(run_dir, {
-                    "status": "FAILED", "stage": "PREPARE", "finishedAt": time.time(),
-                    "errorCode": code, "errorMessage": err.get("message") or "算法执行失败，请下载 worker.log 查看详情",
-                })
+                args = (engine_id, root, Path(task["config"]), task["work"], task["mode"], task["maxCalls"])
+                if len(inspect.signature(self.executor_fn).parameters) >= 7:
+                    args += (task["secrets"],)
+                code = self.executor_fn(*args)
+            for name in ("worker.log", "error.json"):
+                _redact_file(root / name, task["secrets"].values())
+            log_ready = True
+            if code == 0 and (root / "result.json").is_file():
+                outcome = {"status": "SUCCEEDED", "stage": "DONE"}
+            else:
+                error = self._read_json(root / "error.json") or {}
+                message = error.get("message") or "算法执行失败，请下载 worker.log 查看详情"
+                outcome = {"status": "FAILED", "errorCode": self._classify_error(message), "errorMessage": message}
         except Exception as exc:
-            self._write_state(run_dir, {
-                "status": "FAILED", "stage": "PREPARE", "finishedAt": time.time(),
-                "errorCode": "ENGINE_ERROR", "errorMessage": str(exc)[:400],
-            })
+            message = redact(str(exc), task["secrets"].values())[:400]
+            outcome = {"status": "FAILED", "errorCode": "ENGINE_ERROR", "errorMessage": message}
         finally:
             with self.lock:
-                self.processes.pop(engine_run_id, None)
+                self.active.pop(engine_id, None)
+                state = self._read_json(root / "state.json")
+                if state:
+                    state["logReady"] = log_ready
+                    if state["status"] not in TERMINAL:
+                        if cancel.is_set():
+                            outcome = {"status": "CANCELLED"}
+                        state.update(outcome, finishedAt=time.time())
+                    self._write_state(root, state, persist=True)
 
-    def _run_subprocess(
-        self,
-        engine_run_id: str,
-        run_dir: Path,
-        cfg_path: Path,
-        work_id: str,
-        mode: str,
-        max_calls: int,
-        secret_env: dict[str, str] | None = None,
-    ) -> int:
-        cmd = [
-            sys.executable, str(ENGINE_DIR / "platform_entry.py"),
-            "--config", str(cfg_path), "--directory", str(run_dir),
-            "--work-id", work_id, "--mode", mode, "--max-calls", str(max_calls),
-        ]
-        env = {k: os.environ[k] for k in ALLOWED_ENV if k in os.environ}
-        if secret_env:
-            env.update(secret_env)
-        env.update({
-            "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
-            "OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2",
-            "MKL_NUM_THREADS": "2", "NUMEXPR_NUM_THREADS": "2",
-        })
-        with (run_dir / "worker.log").open("wb") as log_file:
-            proc = subprocess.Popen(cmd, cwd=str(run_dir), env=env, stdout=log_file, stderr=subprocess.STDOUT)
-            with self.lock:
-                self.processes[engine_run_id] = proc
-            return proc.wait()
-
-    def _copy_resume(self, previous_id: str, target_dir: Path) -> None:
-        if not previous_id.isalnum():
+    def _copy_resume(self, req: RunRequest, target_dir: Path) -> None:
+        previous_id = req.resumeEngineRunId
+        if not previous_id or not previous_id.isalnum():
             return
         prev_dir = self._run_dir(previous_id)
-        if not prev_dir.is_dir():
+        state = self._read_json(prev_dir / "state.json") or {}
+        if not state:
+            return
+        if previous_id in self.active or state.get("status") not in TERMINAL:
+            raise HTTPException(status_code=409, detail="Previous run is active or unavailable")
+        if state.get("runId") not in (None, req.runId) or state.get("workId") not in (None, req.workId):
+            raise HTTPException(status_code=409, detail="Previous run belongs to another task")
+        # Older engines did not record the logical run ID and use a different fingerprint.
+        if state.get("runId") is None:
+            return
+        if (prev_dir / "usage.json").is_file():
+            shutil.copy2(prev_dir / "usage.json", target_dir / "usage.json")
+        previous_input = prev_dir / "input.csv"
+        if not previous_input.is_file() or sha(previous_input) != sha(target_dir / "input.csv"):
             return
         for item in RESUME_ITEMS:
             src = prev_dir / item
             dst = target_dir / item
             if src.is_dir():
-                shutil.copytree(src, dst, dirs_exist_ok=True)
+                shutil.copytree(src, dst)
             elif src.is_file():
                 shutil.copy2(src, dst)
 
     def _cleanup_expired(self) -> None:
         cutoff = time.time() - RETENTION_SECONDS
         for child in self.runs_dir.iterdir():
-            if not child.is_dir():
+            if not child.is_dir() or child.name in self.active:
                 continue
             state = self._read_json(child / "state.json") or {}
             if state.get("status") in ("SUCCEEDED", "FAILED", "CANCELLED") and state.get("finishedAt", time.time()) < cutoff:
@@ -411,11 +428,13 @@ class RunManager:
             for b in blocks:
                 writer.writerow([work_id, b.blockId, b.blockType, b.blockText, "" if b.titleLevel is None else b.titleLevel, b.blockSeq])
 
-    @staticmethod
-    def _write_state(run_dir: Path, payload: dict[str, Any]) -> None:
-        tmp = run_dir / "state.json.tmp"
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(run_dir / "state.json")
+    def _write_state(self, root, state, persist=False):
+        changed = append_event(state, self._snapshot(root, state))
+        if changed or persist:
+            atomic_json(root / "state.json", state, durable=True)
+        if changed:
+            for notify in self.listeners.get(root.name, ()):
+                notify()
 
     @staticmethod
     def _read_json(path: Path) -> dict[str, Any] | None:
@@ -428,15 +447,26 @@ class RunManager:
 
     @staticmethod
     def _classify_error(message: str) -> str:
-        for known in ("CONFIG_CHANGED", "CHECKPOINT_CHANGED", "INPUT_CHANGED", "MODEL_CALL_BUDGET_EXCEEDED"):
-            if message.startswith(known):
-                return known
+        code = message.partition(":")[0]
+        if code.startswith("MODEL_") or code in {"CONFIG_CHANGED", "CHECKPOINT_CHANGED", "INPUT_CHANGED",
+                                                "STW_WARMUP_BUDGET_EXCEEDED", "EXECUTION_TIMEOUT",
+                                                "WORKER_EXITED", "WORKER_CLEANUP_FAILED"}:
+            return code
         return "ALGORITHM_FAILED"
 
 
 def create_app(manager: RunManager | None = None) -> FastAPI:
-    app = FastAPI(title="AI Economist Causal Engine", version="0.1.0")
     mgr = manager or RunManager(WORK_DIR)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        mgr.reconcile_interrupted()
+        try:
+            yield
+        finally:
+            mgr.close()
+
+    app = FastAPI(title="AI Economist Causal Engine", version="0.2.0", lifespan=lifespan)
 
     @app.get("/v1/health")
     def health() -> dict[str, Any]:
@@ -457,6 +487,20 @@ def create_app(manager: RunManager | None = None) -> FastAPI:
     @app.get("/v1/runs/{engine_run_id}")
     def get_run(engine_run_id: str) -> dict[str, Any]:
         return mgr.status(engine_run_id)
+
+    @app.get("/v1/runs/{engine_run_id}/events", responses={
+        200: {"content": {"text/event-stream": {}}, "description": "Replay or stream run notifications"},
+        400: {"description": "Invalid event cursor"},
+        404: {"description": "Run not found"},
+        409: {"description": "Event history unavailable"},
+    }, response_class=StreamingResponse)
+    def get_events(engine_run_id: str, cursor: str | None = None,
+                         last_event_id: str | None = Header(default=None)) -> StreamingResponse:
+        position = parse_cursor(last_event_id, cursor)
+        pending, finished = mgr.event_replay(engine_run_id, position)
+        return StreamingResponse(stream(mgr, engine_run_id, position, pending, finished),
+                                 media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.delete("/v1/runs/{engine_run_id}")
     def delete_run(engine_run_id: str) -> dict[str, Any]:

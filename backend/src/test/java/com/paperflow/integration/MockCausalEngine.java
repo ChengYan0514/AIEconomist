@@ -48,6 +48,8 @@ final class MockCausalEngine implements AutoCloseable {
                         "chatModel", "mock-chat", "embeddingModel", "mock-embed", "defaultMaxCalls", 2000));
             } else if ("/v1/runs".equals(path) && "POST".equals(method)) {
                 submitRun(exchange);
+            } else if (path.startsWith("/v1/runs/") && path.endsWith("/events") && "GET".equals(method)) {
+                streamRun(exchange, path.substring("/v1/runs/".length(), path.length() - "/events".length()));
             } else if (path.startsWith("/v1/runs/") && path.endsWith("/artifacts") && "GET".equals(method)) {
                 String id = path.substring("/v1/runs/".length(), path.length() - "/artifacts".length());
                 if (!runs.containsKey(id)) { exchange.sendResponseHeaders(404, -1); return; }
@@ -72,6 +74,22 @@ final class MockCausalEngine implements AutoCloseable {
                 exchange.sendResponseHeaders(404, -1);
             }
         }
+    }
+
+    private void streamRun(HttpExchange exchange, String id) throws IOException {
+        var run = runs.get(id);
+        if (run == null || holdWorks.contains(run.workId)) {
+            exchange.sendResponseHeaders(404, -1);
+            return;
+        }
+        var snapshot = run.toMap();
+        snapshot.remove("result");
+        String frame = "id: 1\nevent: " + ("FAILED".equals(run.status) ? "error" : "terminal")
+                + "\ndata: " + json.writeValueAsString(snapshot) + "\n\n";
+        byte[] bytes = frame.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.getResponseBody().write(bytes);
     }
 
     private void submitRun(HttpExchange exchange) throws IOException {
@@ -114,12 +132,12 @@ final class MockCausalEngine implements AutoCloseable {
         row.put("claim", "Minimum wage hike reduces teen employment");
         row.put("cause", "minimum wage hike");
         row.put("effect", "teen employment");
-        row.put("sign_of_impact", "negative");
+        row.put("sign_of_impact", "W-STALE".equals(workId) ? "null_effect" : "negative");
         row.put("type_of_relationship", "causal");
         row.put("evidence", "Section 4 Table 2 estimates -0.08 elasticity.");
         row.put("causal_inference_method", "DID");
         row.put("is_main_contribution", true);
-        row.put("statistical_significance", "p < 0.05");
+        if (!"W-STALE".equals(workId)) row.put("statistical_significance", "p < 0.05");
         row.put("cause_score", 0.945);
         row.put("effect_score", 0.912);
         return Map.of("workId", workId, "rows", List.of(row), "claimCount", 1, "collisionCount", 0,

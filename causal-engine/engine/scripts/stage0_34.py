@@ -5,7 +5,10 @@ import pandas as pd
 from pathlib import Path
 from tqdm import tqdm
 from concurrent.futures import ThreadPoolExecutor,as_completed
-from common import get_openai_client
+if __package__:
+    from .common import get_openai_client
+else:
+    from common import get_openai_client
 
 ENUM_RULES={
     "sign_of_impact":["positive","negative","null_effect","u_shaped","ambiguous"],
@@ -19,7 +22,11 @@ def load_config(path):
     with open(path,"r",encoding="utf-8") as f:return yaml.safe_load(f)
 
 def clean_value(x):
-    return "" if pd.isna(x) else str(x).strip()
+    return None if pd.isna(x) else str(x).strip() or None
+
+
+def normalize_sign(value):
+    return "null_effect" if value == "null effect" else value
 
 def convert_stage1_to_csv(jsonl_path):
     rows=[]
@@ -45,7 +52,7 @@ def convert_stage1_to_csv(jsonl_path):
                     "cause":clean_value(edge.get("cause")),
                     "effect":clean_value(edge.get("effect")),
                     "type_of_relationship":clean_value(edge.get("type_of_relationship")),
-                    "sign_of_impact":clean_value(edge.get("sign_of_impact")),
+                    "sign_of_impact": normalize_sign(clean_value(edge.get("sign_of_impact"))),
                     "is_main_contribution":clean_value(edge.get("is_main_contribution")),
                     "statistical_significance":clean_value(edge.get("statistical_significance")),
                     "causal_inference_method":clean_value(edge.get("causal_inference_method")),
@@ -60,10 +67,7 @@ def convert_stage1_to_csv(jsonl_path):
 
 def call_llm(value,field,cfg,client,model):
     allowed=ENUM_RULES[field]
-    last_result=None
-    for attempt in range(2):
-        if attempt==0:
-            prompt=f"""You are a strict taxonomy normalization system.
+    prompt=f"""You are a strict taxonomy normalization system.
 Field:{field}
 Allowed values:{allowed}
 Input:{value}
@@ -74,39 +78,27 @@ Rules:
 4. If uncertain output null.
 Format:
 {{"normalized":"xxx"}}"""
-        else:
-            prompt=f"""Your previous answer was invalid.
-Field:{field}
-Input:{value}
-Previous answer:{last_result}
-Allowed values:{allowed}
-Rules:
-1. Output only JSON.
-2. You must select one value from allowed values.
-3. Do not create new categories.
-4. If impossible output null.
-Format:
-{{"normalized":"xxx"}}"""
-        res=client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role":"system","content":"Normalize scientific metadata."},
-                {"role":"user","content":prompt}
-            ],
-            temperature=cfg["temperature"],
-            max_tokens=cfg["max_tokens"],
-            response_format={"type":"json_object"}
-        )
-        try:
-            result=json.loads(res.choices[0].message.content)
-            last_result=result.get("normalized")
-        except:
-            last_result=None
-        if last_result in allowed:
-            return value,last_result
-    if field=="causal_inference_method":
-        return value,"Other"
-    return value,None
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": "Normalize scientific metadata."},
+            {"role": "user", "content": prompt},
+        ],
+        temperature=cfg["temperature"],
+        max_tokens=cfg["max_tokens"],
+        response_format={"type": "json_object"},
+    )
+    try:
+        payload = json.loads(response.choices[0].message.content)
+        normalized = payload.get("normalized") if isinstance(payload, dict) else None
+    except (TypeError, ValueError):
+        normalized = None
+    if field == "sign_of_impact":
+        normalized = normalize_sign(normalized)
+    if normalized in allowed:
+        return value, normalized
+    return value, "Other" if field == "causal_inference_method" and normalized is not None else None
+
 
 def normalize_field(df, field, cfg, client, model):
     allowed = ENUM_RULES[field]
@@ -120,11 +112,8 @@ def normalize_field(df, field, cfg, client, model):
     with ThreadPoolExecutor(max_workers=cfg["max_workers"]) as pool:
         futures = [pool.submit(call_llm, x, field, cfg, client, model) for x in abnormal]
         for f in tqdm(as_completed(futures), total=len(futures), desc=field):
-            try:
-                k, v = f.result()
-                mapping[k] = v
-            except Exception as e:
-                print("LLM error:", e)
+            k, v = f.result()
+            mapping[k] = v
     # 只在处理 causal_inference_method 时保存原始值
     if field == "causal_inference_method":
         original = df[field].copy()

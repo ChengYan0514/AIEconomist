@@ -102,7 +102,7 @@ class CausalExtractionHttpTest {
 
     @Test
     void extractsV2ContentBlocksHandlesZeroClaimsCancelsAndRejectsLegacyDuplicateRelations() throws Exception {
-        String zeroPaper = seedV2PublishedPaper("W-ZERO", "Zero Claim Study");
+        String zeroPaper = PublishedCausalPaperFixture.seed(jdbc, "W-ZERO", "Zero Claim Study");
         fixture.causalEngine().zeroClaimsFor("W-ZERO");
         var zeroReq = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of(zeroPaper)),
                 "ingestionMode", "STANDARDIZED", "reviewPolicy", "AUTO_PUBLISH");
@@ -120,7 +120,7 @@ class CausalExtractionHttpTest {
     }
 
     private void assertCancelsRun() throws Exception {
-        String cancelPaper = seedV2PublishedPaper("W-CANCEL", "Cancellable Study");
+        String cancelPaper = PublishedCausalPaperFixture.seed(jdbc, "W-CANCEL", "Cancellable Study");
         fixture.causalEngine().holdFor("W-CANCEL");
         var cancelReq = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of(cancelPaper)),
                 "ingestionMode", "RAW");
@@ -134,7 +134,7 @@ class CausalExtractionHttpTest {
     }
 
     private void assertDuplicateRelationRejected() throws Exception {
-        String dupPaper = seedV2PublishedPaper("W-DUP", "Duplicate Relation Study");
+        String dupPaper = PublishedCausalPaperFixture.seed(jdbc, "W-DUP", "Duplicate Relation Study");
         jdbc.update("""
                 INSERT INTO paper_claim_table (paper_id, claim_id, sign_of_impact, type_of_relationship,
                     claim, cause, effect, evidence, causal_inference_method, is_main_contribution)
@@ -153,7 +153,7 @@ class CausalExtractionHttpTest {
 
     @Test
     void reviewRejectsASupersededPublicationEvenWhenExtractedBlocksAreIdentical() throws Exception {
-        String paperId = seedV2PublishedPaper("W-STALE", "Superseded review study");
+        String paperId = PublishedCausalPaperFixture.seed(jdbc, "W-STALE", "Superseded review study");
         var request = Map.of("target", Map.of("mode", "PAPER_IDS", "paperIds", List.of(paperId)),
                 "ingestionMode", "STANDARDIZED", "reviewPolicy", "MANUAL_REVIEW");
         var response = mvc.perform(http.write(post("/api/causal/extractions"), admin, json.valueToTree(request)))
@@ -174,34 +174,14 @@ class CausalExtractionHttpTest {
                 replacement, replacement, paperId);
         var review = get("/api/causal/runs/{id}/review", run).session(admin);
         var draft = http.body(mvc.perform(review).andExpect(status().isOk()).andReturn());
+        var claim = draft.path("claims").get(0);
+        assertThat(claim.path("signOfImpact").asText()).isEqualTo("null_effect");
+        assertThat(claim.hasNonNull("statisticalSignificance")).isFalse();
         var claims = json.createObjectNode().set("claims", draft.path("claims"));
         mvc.perform(http.write(post("/api/causal/runs/{id}/review", run), admin, claims))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INPUT_CHANGED"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM causal_publication_receipt WHERE publication_id = ?", Long.class, run))
                 .isZero();
-    }
-
-    private String seedV2PublishedPaper(String workId, String title) {
-        String paperId = String.format("%064x", Math.abs((long) workId.hashCode()) + 1000L);
-        java.util.UUID parseId = java.util.UUID.randomUUID();
-        jdbc.update("""
-                INSERT INTO v2_paper (paper_id, legacy, source_id, publication_year, title, authors,
-                    original_name, original_path, original_type, original_size, file_revision, matched_work_id)
-                VALUES (?, false, 'S123', 2024, ?, 'Tester', 'p.pdf', 'v2/p.pdf', 'PDF', 100, 1, ?)
-                """, paperId, title, workId);
-        jdbc.update("""
-                INSERT INTO v2_parse_artifact (parse_id, paper_id, file_revision, legacy, storage_path, content_path)
-                VALUES (?, ?, 1, false, 'v2/parse', 'v2/parse/content.json')
-                """, parseId, paperId);
-        jdbc.update("UPDATE v2_paper SET latest_parse_id = ?, published_parse_id = ? WHERE paper_id = ?",
-                parseId, parseId, paperId);
-        jdbc.update("""
-                INSERT INTO v2_content_block (parse_id, sequence, block_type, body, page, attributes)
-                VALUES (?, 0, 'title', 'Introduction', 0, '{"level": 2}'::jsonb),
-                       (?, 1, 'discarded', 'Header noise', 0, '{}'::jsonb),
-                       (?, 2, 'text', 'Empirical findings on minimum wage.', 1, '{}'::jsonb)
-                """, parseId, parseId, parseId);
-        return paperId;
     }
 
     private JsonNode awaitBatchStatus(String batchId, String expected) throws Exception {

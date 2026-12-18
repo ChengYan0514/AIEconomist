@@ -112,9 +112,10 @@ class CausalConfiguration {
 
     @Bean
     HttpCausalExtractor causalExtractor(
-            CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings, ObjectMapper json
+            CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings, ObjectMapper json,
+            @Value("${paperflow.causal.sse-enabled}") boolean sseEnabled
     ) {
-        return new HttpCausalExtractor(settings::current, json, causal.requestTimeout());
+        return new HttpCausalExtractor(settings::current, json, causal.requestTimeout(), sseEnabled);
     }
 
     @Bean

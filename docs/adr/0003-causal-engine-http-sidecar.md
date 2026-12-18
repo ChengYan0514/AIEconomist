@@ -2,7 +2,7 @@
 
 - Status: accepted
 
-`ClaimInEconomics` 的两阶段 LLM 抽取、规范化与 STW embedding 映射已通过真实模型回放与验收，但旧平台依赖多进程数据库轮询（`JobWorker` + 租约心跳）与 `ProcessBuilder` 本地文件 IPC，部署和状态机均过于沉重。我们决定**原样保留 `ClaimInEconomics` 算法源码、prompts、schemas 与词表**，将其封装为独立薄壳 FastAPI HTTP 服务（`causal-engine/`，对齐现有 MinerU Sidecar 架构，零数据库凭据），Java 后端通过领域端口 `CausalExtractor` 对接，采用**事件驱动的有界异步编排器 + SSE 实时推送**替代数据库轮询 Worker。
+`ClaimInEconomics` 的两阶段 LLM 抽取、规范化与 STW embedding 映射已通过真实模型回放与验收，但旧平台依赖多进程数据库轮询（`JobWorker` + 租约心跳）与 `ProcessBuilder` 本地文件 IPC，部署和状态机均过于沉重。初始决策是**原样保留 `ClaimInEconomics` 算法源码、prompts、schemas 与词表**，将其封装为独立薄壳 FastAPI HTTP 服务（`causal-engine/`，对齐现有 MinerU Sidecar 架构，零数据库凭据），Java 后端通过领域端口 `CausalExtractor` 对接，采用**事件驱动的有界异步编排器 + SSE 实时推送**替代数据库轮询 Worker。
 
 ## Considered Options
 
@@ -14,4 +14,16 @@
 
 - Java 后端在运行时不再轮询数据库领取因果任务，仅在启动时执行一次恢复对账，核对遗留 `RUNNING` 记录的远端 `engine_run_id` 状态。
 - 因果抽取数据模型精简为 `v2_causal_batch` 与 `v2_causal_run` 两张业务表，不保存 `created_by`、租约或产物元数据表；操作者由 `v2_audit_event` 统一记录，产物经固定白名单流式代理下载。
-- 部署上新增一个无状态（仅持本地临时工作目录）的 `causal-engine` 服务，可通过 `compose.yaml` 或本地 venv 启动，并纳入 `/system-status` 的 `/v1/health` 依赖探针；抽取功能默认关闭，按部署开关启用。
+- 部署上新增独立的 `causal-engine` 服务，运行状态与产物保存在本地工作目录，可通过 `compose.yaml` 或本地 venv 启动，并纳入 `/system-status` 的 `/v1/health` 依赖探针；抽取功能默认关闭，按部署开关启用。
+
+## Phase G · 引擎执行与事件契约
+
+本修订批准更改 Python 执行方式、Stage 1 schema 和规范化。引擎继续独立部署，不访问数据库。Java 继续负责因果抽取任务、人工审核、取消状态、重启对账和幂等发布。对应的用例为提交和恢复抽取、查看进度、取消单篇引擎运行、下载白名单产物，以及审核和发布因果主张。沿用 `causal` 业务包、`CausalExtractor` HTTP 端口和现有数据库模型，无需 Flyway 迁移。
+
+- 保留原提取提示词。Stage 1 输出 `null_effect`，读取历史模型值时将 `null effect` 映射为 `null_effect`。空串和 JSON null 不参与枚举模型规范化。可选字段保留空值，显式枚举 `NA` 保留原义。发布时沿用必填字段的既有默认值和校验。
+- 在模型客户端统一处理重试。429 和瞬态连接、超时及服务端错误可有限重试。参数错误仅在识别出适配器支持的兼容降级时重发。预算耗尽立即停止。每次模型外呼前原子写入并同步用量预占，包括兼容降级、失败和结果未知的请求。每任务持有自己的配置、客户端、适配状态、取消信号、日志和用量。恢复同一论文任务时保留已消耗的用量。
+- 用 STW 文件哈希、有序词条、模型、服务端点及可选服务版本、向量维度和归一化版本确定缓存键。进程间用文件锁初始化，通过原子替换发布只读矩阵，验证文件大小、形状、有限值及行范数。预热计入总调用数且拥有独立的调用上限和 tokens 统计。分块计算余弦最高分，保持词表首个并列值优先和现有映射规则。当前映射没有额外的最低分过滤。
+- 居留工作进程池默认并发为 2，每进程串行处理论文。任务内复用客户端连接。超时、强制取消、进程退出或清理失败时回收进程。可配置为每任务独立子进程。启动时将本工作目录内的中断运行标为失败并保留检查点和用量。新指纹只用于新执行。升级或回退时，先停止旧版本接收新任务，让已提交运行在原版本结束，然后切换引擎。旧镜像可独立回退，历史终态和产物仍可读取，不跨指纹重用检查点。每个工作目录由单个引擎实例管理。
+- 保留 `GET /v1/runs/{id}`、`DELETE /v1/runs/{id}` 和产物端点。状态 GET 是终态和结果的权威来源，产物继续使用固定白名单。
+- 可选 `GET /v1/runs/{id}/events` 返回 `text/event-stream`。每条记录含运行内递增的整数 `id:`、事件类型 `progress`、`error`、`cancelled` 或 `terminal`，以及单行 JSON `data:`，结构与状态 GET 相同但省略 `result`。中间进度可合并。失败、取消和完成立即推送，随后结束流。空闲时每 10 秒发送 SSE 注释心跳，不分配 ID。传入 `Last-Event-ID` 或 `?cursor=` 从已读 ID 之后重放，首选请求头。未传游标时发送当前状态。游标超前或超出有限重放窗口时返回 409 `EVENT_HISTORY_UNAVAILABLE`，客户端查询当前状态并从当前快照重新连接。未知运行返回 404，非法游标返回 400。
+- Java 默认启用 SSE。断流按最后处理的游标重连，终态通知到达后通过状态 GET 验证。SSE 关闭或旧引擎返回 404、405、501 时使用低频状态轮询。后台持久化和对外管理端 HTTP 契约不变。

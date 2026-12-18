@@ -19,7 +19,6 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
     private static final RowMapper<RunRow> RUN_ROW = (rs, i) -> new RunRow(
             rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getString(5),
             rs.getString(6), rs.getString(7), RunStatus.valueOf(rs.getString(8)), RunStage.valueOf(rs.getString(9)), rs.getString(10), rs.getString(11));
-
     private final JdbcTemplate jdbc;
     private final JdbcCausalBatchQuery query;
     private final JdbcCausalTargetQuery targets;
@@ -29,7 +28,6 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
         this.query = new JdbcCausalBatchQuery(jdbc, json);
         this.targets = new JdbcCausalTargetQuery(jdbc);
     }
-
     @Override public List<TargetCandidate> resolveTargets(TargetSpec target, int limitPlusOne) { return targets.resolveTargets(target, limitPlusOne); }
     @Override public PublishedBlocks loadPublishedBlocks(String paperId) { return targets.loadPublishedBlocks(paperId); }
     @Override public void lockPublication(String paperId, UUID runId) {
@@ -89,10 +87,9 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
     public List<RunRow> listQueuedRuns(UUID batchId) {
         return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE batch_id = ? AND status = 'QUEUED' ORDER BY paper_id", RUN_ROW, batchId);
     }
-
     @Override
-    public List<RunRow> listActiveRuns(UUID batchId) {
-        return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE batch_id = ? AND status IN ('QUEUED','RUNNING','PENDING_REVIEW','PUBLISHING')", RUN_ROW, batchId);
+    public List<RunRow> listCancelledEngineRuns(UUID batchId) {
+        return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE batch_id = ? AND status = 'CANCELLED' AND engine_run_id IS NOT NULL", RUN_ROW, batchId);
     }
 
     @Override
@@ -161,6 +158,9 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
                 errorCode, errorMessage, metricsJson, runId);
     }
 
+    @Override public void markCancelled(UUID runId) {
+        jdbc.update("UPDATE v2_causal_run SET status = 'CANCELLED', updated_at = now(), finished_at = now() WHERE run_id = ? AND status IN ('QUEUED','RUNNING')", runId);
+    }
     @Override
     public void dismissReview(UUID runId) {
         jdbc.update("UPDATE v2_causal_run SET status = 'CANCELLED', updated_at = now(), finished_at = now() WHERE run_id = ? AND status = 'PENDING_REVIEW'", runId);

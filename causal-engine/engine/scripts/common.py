@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
@@ -73,7 +72,7 @@ def parse_json_content(content: str) -> Any:
     return json.loads(s)
 
 
-def get_openai_client(config: Dict[str, Any] = None, model_type: str = "chat") -> Any:
+def get_openai_client(config: Dict[str, Any] = None, model_type: str = "chat", api_key: str | None = None) -> Any:
     if config is None:
         config = {}
 
@@ -83,7 +82,7 @@ def get_openai_client(config: Dict[str, Any] = None, model_type: str = "chat") -
     api_key_env = model_cfg.get("api_key_env", "OPENAI_API_KEY")
     api_key_direct = model_cfg.get("api_key")
 
-    api_key = api_key_direct or os.environ.get(api_key_env)
+    api_key = api_key or api_key_direct or os.environ.get(api_key_env)
 
     if not api_key:
         raise RuntimeError(
@@ -97,30 +96,15 @@ def get_openai_client(config: Dict[str, Any] = None, model_type: str = "chat") -
             "openai package is required for --execute mode. Install with `pip install openai`."
         ) from e
 
+    from httpx import Client
+
     return OpenAI(
         api_key=api_key,
         base_url=base_url,
-        max_retries=int(model_cfg.get("sdk_max_retries", 2)),
+        max_retries=0,
+        http_client=Client(follow_redirects=False),
         timeout=float(model_cfg.get("request_timeout", 600)),
     )
-
-def run_chat_request(
-    client: Any,
-    body: Dict[str, Any],
-    retries: int = 3,
-    sleep_seconds: float = 1.0,
-) -> Any:
-    last_err: Exception | None = None
-    for _ in range(max(1, retries)):
-        try:
-            return client.chat.completions.create(**body)
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            time.sleep(sleep_seconds)
-    if last_err is None:
-        raise RuntimeError("Unknown request error.")
-    raise last_err
-
 
 def get_message_content(response_obj: Any) -> str:
     try:

@@ -1,159 +1,113 @@
-import pandas as pd
-import numpy as np
-import time
-import yaml
+import hashlib
+import io
 from pathlib import Path
-from sklearn.metrics.pairwise import cosine_similarity
-from common import get_openai_client
 
-def load_config(config_path):
-    with open(config_path, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+if __name__ == "__main__" and not __package__:
+    import sys
 
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    __package__ = "engine.scripts"
 
-def get_embeddings(client, texts, model_name, max_retries, batch_size):
-    if not texts:
-        return None
+import numpy as np
+import pandas as pd
+from sklearn.preprocessing import normalize
 
-    all_embeddings = []
-
-    for i in range(0, len(texts), batch_size):
-        batch = texts[i:i + batch_size]
-
-        for attempt in range(max_retries):
-            try:
-                response = client.embeddings.create(
-                    model=model_name,
-                    input=batch,
-                    encoding_format="float"
-                )
-
-                all_embeddings.extend(
-                    item.embedding for item in response.data
-                )
-                break
-
-            except Exception as e:
-                print(f"[MAP] Embedding failed {attempt+1}/{max_retries}: {e}")
-                if attempt < max_retries - 1:
-                    time.sleep(5)
-                else:
-                    return None
-
-    return np.array(all_embeddings, dtype=np.float32)
+from ..stw_cache import load_matrix, matrix_key, validate
 
 
-def run(config_path):
-    cfg = load_config(config_path)
-    mp = cfg["map"]
+def embedding_batches(client, texts, model_name, batch_size, *, warmup=False):
+    for offset in range(0, len(texts), batch_size):
+        batch = texts[offset:offset + batch_size]
+        response = client.embeddings.create(
+            model=model_name, input=batch, encoding_format="float", warmup=warmup,
+        )
+        if len(response.data) != len(batch):
+            raise ValueError("Incomplete embeddings")
+        yield np.array([item.embedding for item in response.data], dtype=np.float32)
+
+
+def top_matches(vectors, matrix, batch_size):
+    # Keep the original query batches and the full reference axis. A singleton
+    # tail of a split batch needs padding to keep BLAS on the matrix kernel.
+    limit = max(1, 1_048_576 // len(matrix))
+    for start in range(0, len(vectors), batch_size):
+        batch = vectors[start:start + batch_size]
+        for offset in range(0, len(batch), limit):
+            queries = normalize(batch[offset:offset + limit])
+            count = len(queries)
+            if count == 1 and len(batch) > 1:
+                queries = np.repeat(queries, 2, axis=0)
+            scores = (queries @ matrix.T)[:count]
+            indices = np.argmax(scores, axis=1)
+            yield indices, scores[np.arange(count), indices]
+
+
+def run(task):
+    cfg = task.config
+    mapping = cfg["map"]
+    output = Path(mapping["output_path"])
+    output.parent.mkdir(parents=True, exist_ok=True)
     model_type = cfg["pipeline"]["map"]["model_type"]
-    model_cfg = cfg["models"][model_type]
+    model = cfg["models"][model_type]
+    batch_size = int(mapping.get("batch_size", 20))
 
-    client = get_openai_client(cfg,model_type)
+    df = pd.read_csv(mapping["causal_data_path"], low_memory=False, dtype=str, keep_default_na=False)
+    if df.empty:
+        df.assign(cause_standard="", cause_score="", effect_standard="", effect_score="").to_csv(
+            output, index=False, encoding="utf-8-sig",
+        )
+        return str(output)
+    client = task.client(model_type)
+    entities = list(dict.fromkeys([*df["cause"], *df["effect"]]))
+    vectors = np.concatenate(list(embedding_batches(client, entities, model["model"], batch_size)))
+    if vectors.ndim != 2 or not vectors.shape[1]:
+        raise ValueError("Invalid entity embeddings")
+    dimension = vectors.shape[1]
+    validate(vectors, (len(entities), dimension), reject_zero=False)
+    positions = {value: idx for idx, value in enumerate(entities)}
 
-    model_name = model_cfg["model"]
-    causal_data_path = mp["causal_data_path"]
-    standard_terms_path = mp["standard_terms_path"]
-    output_path = mp["output_path"]
+    vocabulary = Path(mapping["standard_terms_path"]).read_bytes()
+    labels = pd.read_csv(io.BytesIO(vocabulary))["label_en"].dropna().unique().tolist()
+    key = matrix_key(hashlib.sha256(vocabulary).hexdigest(), labels, model, dimension)
+    root = task.root
+    cache_dir = root.parent.parent / "stw_cache" if root.parent.name == "runs" else root / ".stw_cache"
+    matrix = load_matrix(
+        cache_dir, key, (len(labels), dimension),
+        lambda: embedding_batches(client, labels, model["model"], batch_size, warmup=True),
+        task.budget,
+    )
 
-    batch_size = int(mp.get("batch_size", 4096))
-    similarity_batch_size = int(mp.get("similarity_batch_size", 8192))
-    max_retries = int(mp.get("max_retries", 3))
+    size = int(mapping.get("similarity_batch_size", 8192))
+    for col in ("cause", "effect"):
+        column_vectors = vectors[df[col].map(positions).to_numpy()]
+        terms, scores = [], []
+        for indices, chunk_scores in top_matches(column_vectors, matrix, size):
+            task.budget.check_cancel()
+            terms.extend(labels[index] for index in indices)
+            scores.extend(chunk_scores.tolist())
+        df[f"{col}_standard"] = terms
+        df[f"{col}_score"] = scores
 
-    start_time = time.time()
-
-    print("[MAP] Loading standard terms...")
-    df_std = pd.read_csv(standard_terms_path)
-    std_labels = df_std["label_en"].dropna().unique().tolist()
-    print(f"[MAP] Standard labels: {len(std_labels)}")
-
-    print("[MAP] Generating standard embeddings...")
-    std_embeddings = get_embeddings(
-    client,
-    std_labels,
-    model_name,
-    max_retries,
-    batch_size)
-
-    if std_embeddings is None:
-        raise RuntimeError("Standard embeddings failed")
-
-    print("[MAP] Loading claims...")
-    df = pd.read_csv(causal_data_path, low_memory=False, dtype=str)
-    print(f"[MAP] Claims rows: {len(df)}")
-
-    df["cause"] = df["cause"].fillna("unknown").astype(str)
-    df["effect"] = df["effect"].fillna("unknown").astype(str)
-
-    unique_entities = list(set(df["cause"].tolist() + df["effect"].tolist()))
-    print(f"[MAP] Unique entities: {len(unique_entities)}")
-
-    entity_map = {}
-    total_batches = (len(unique_entities) + batch_size - 1) // batch_size
-
-    for i in range(0, len(unique_entities), batch_size):
-        batch = unique_entities[i:i + batch_size]
-        print(f"[MAP] Embedding entities {i//batch_size+1}/{total_batches}")
-
-        vectors = get_embeddings(
-        client,
-        batch,
-        model_name,
-        max_retries,
-        batch_size)
-        
-        if vectors is None or len(vectors) != len(batch):
-            raise RuntimeError("Incomplete entity embeddings; mapping not published")
-        for text, vec in zip(batch, vectors):
-            entity_map[text] = vec
-
-    print(f"[MAP] Entity embeddings: {len(entity_map)}")
-
-    def map_column(column):
-        labels = []
-        scores = []
-        total = len(df)
-
-        for i in range(0, total, similarity_batch_size):
-            texts = df[column].iloc[i:i + similarity_batch_size].tolist()
-
-            vectors = np.array([
-                entity_map.get(t, np.zeros(std_embeddings.shape[1]))
-                for t in texts
-            ])
-
-            similarities = cosine_similarity(vectors, std_embeddings)
-            best_idx = np.argmax(similarities, axis=1)
-            best_scores = np.max(similarities, axis=1)
-
-            labels.extend([std_labels[x] for x in best_idx])
-            scores.extend(best_scores.tolist())
-
-            print(f"[MAP] {column}: {min(i+similarity_batch_size,total)}/{total}")
-
-        return labels, scores
-
-    print("[MAP] Mapping cause...")
-    cause_standard, cause_score = map_column("cause")
-
-    print("[MAP] Mapping effect...")
-    effect_standard, effect_score = map_column("effect")
-
-    df["cause_standard"] = cause_standard
-    df["cause_score"] = cause_score
-    df["effect_standard"] = effect_standard
-    df["effect_score"] = effect_score
-
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    df.to_csv(output_path, index=False, encoding="utf-8-sig")
-
-    print(f"[MAP] Saved: {output_path}")
-    print(f"[MAP] Finished in {(time.time()-start_time)/60:.2f} min")
-
-    return str(output_path)
+    df.to_csv(output, index=False, encoding="utf-8-sig")
+    return str(output)
 
 
 if __name__ == "__main__":
-    run("config.yaml")
+    import argparse
+
+    from ..task import CallBudget, TaskContext
+    from .common import load_config
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", type=Path, default=Path("config.yaml"))
+    parser.add_argument("--max-calls", type=int, default=2000)
+    args = parser.parse_args()
+    config = load_config(args.config)
+    mapping = config["map"]
+    root = Path(mapping["output_path"]).resolve().parent / ".stw-map"
+    context = TaskContext(config, root, CallBudget(args.max_calls, root, mapping.get("warmup_max_calls", 2000)),
+                          None, None)
+    try:
+        run(context)
+    finally:
+        context.close()
