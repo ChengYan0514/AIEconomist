@@ -13,7 +13,6 @@ public interface ParseStorage {
     void verifyOriginal(Paper paper) throws IOException;
     String originalSha256(Paper paper) throws IOException;
     void validateAssets(ParseArtifact artifact, List<ContentBlock> blocks) throws IOException;
-    boolean sameBlocks(List<ContentBlock> left, List<ContentBlock> right) throws IOException;
     void verify(ParseArtifact source, List<ContentBlock> blocks) throws IOException;
     Draft stage(Paper paper, CacheKey key) throws IOException;
     void clean(Predicate<String> referenced);

@@ -157,42 +157,8 @@
 
 AI Economist 用于产品界面、浏览器标题及面向用户的文档。原 Paperflow 是首版及旧系统沿用的技术命名，现有数据库表、环境变量、仓库地址和内部标识继续兼容。数据库对象和接口文档记录已运行的功能。[数据库文档](database.md) · [API 指南](api.md) · [OpenAPI 契约](openapi.yaml) · [设计系统](design-system.md) · [数据库接续 ADR](adr/0001-use-existing-paperflow-schema.md)
 
-### 历史待发布全文切换
-
-先部署 V17，冻结原件上传、替换及受影响任务的提交与后台写入，排空旧解析和发布任务。旧 Worker 全部退出后再开放新流程。执行前按 `PDF_PARSE` 与 `FULL_TEXT_IMPORT` 的差异核对角色和账号数，预演后处理异常，复跑确认没有新增发布审计。
-
-用正常的数据库与存储环境配置运行已打包的后端，在终端输入实际系统管理员密码。报告采用 JSON Lines，每行包含论文 ID、修订、前后指针、输入类型、操作 ID 及结果。
-
-```sh
-java -jar backend/target/paperflow-v2-0.1.0-SNAPSHOT.jar --migrate-ready --migration-user=admin --migration-output=ready-preview.jsonl
-java -jar backend/target/paperflow-v2-0.1.0-SNAPSHOT.jar --migrate-ready --migration-user=admin --migration-output=ready-applied.jsonl --apply
-```
-
-可重复传入 `--migration-paper=<论文ID>`，用于逐篇核对或修复后重跑。每次使用新的报告路径。归档待发布记录报告为 `DEFERRED_ARCHIVED`，恢复时在恢复事务中处理。同一修订已有发布而新版产物损坏时，保留原指针并在报告中标记失败。
+### 解析部署版本与缓存完整性
 
 MinerU 部署核验完成后，将镜像内容、模型权重、默认档位与预处理补丁的可追溯版本标识写入 `PAPERFLOW_MINERU_DEPLOYMENT_VERSION`。该标识绑定到 `PAPERFLOW_MINERU_URL`。更换部署时更新标识。版本未登记或运行时端点偏离绑定地址时，解析入口返回配置冲突。
 
-切换前核对权限差异、未排空的任务和活动论文的待迁移指针。完成后，第二、第三项应返回空清单。
-
-```sql
-SELECT r.role_id, r.name, r.permissions, count(a.username) AS accounts
-FROM v2_role r LEFT JOIN v2_admin a ON a.role = r.role_id
-WHERE ('PDF_PARSE' = ANY(r.permissions)) <> ('FULL_TEXT_IMPORT' = ANY(r.permissions))
-GROUP BY r.role_id, r.name, r.permissions ORDER BY r.role_id;
-
-SELECT kind, state, count(*) FROM v2_job_item
-WHERE kind IN ('PARSE', 'PUBLISH') AND state IN ('QUEUED', 'RUNNING')
-GROUP BY kind, state;
-
-SELECT paper_id, file_revision, latest_parse_id, published_parse_id
-FROM v2_paper
-WHERE archived_at IS NULL AND (
-    (latest_parse_id IS NOT NULL AND latest_parse_id IS DISTINCT FROM published_parse_id)
-    OR (file_revision = 0 AND legacy_status = 'READY' AND published_parse_id IS NULL)
-)
-ORDER BY paper_id;
-```
-
 缓存完整性失败会保留缓存键及其产物引用。根据任务错误和产物清单从可核验的备份恢复文件与内容块，再重试任务。远端提交结果未知时，先核对 MinerU 中是否存在已接收的任务及上传记录。
-
-开放写入前如需撤销迁移，按报告逐篇核对当前修订及双指针仍与迁移结果一致，再在一个事务内恢复原指针并记录补偿审计。保留新增产物和原始审计。开放写入后，先冻结领取并核对任务检查点和文件备份，再切换到能识别原子解析任务的应用版本。

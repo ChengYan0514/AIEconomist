@@ -75,10 +75,6 @@ public final class ParseDirectories implements ParseStorage {
         return !"discarded".equals(block.type()) && (block.imagePath() != null || (block.text() != null && !block.text().isBlank()));
     }
 
-    @Override public boolean sameBlocks(List<ContentBlock> left, List<ContentBlock> right) throws IOException {
-        return left.size() == right.size() && manifest.blockDigest(left).equals(manifest.blockDigest(right));
-    }
-
     @Override public void verify(ParseArtifact source, List<ContentBlock> blocks) throws IOException {
         files.read(source.contentPath());
         if (source.manifestSha256() == null || source.legacy() || !source.storagePath().equals(PARSED + "/" + source.parseId())

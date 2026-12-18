@@ -5,9 +5,6 @@
         SELECT parse_id, paper_id, file_revision, legacy, storage_path, content_path, markdown_path,
                original_sha256, parser_fingerprint, manifest_sha256 FROM v2_parse_artifact WHERE parse_id = CAST(#{id} AS uuid)
     </select>
-    <select id="legacyContent" resultType="string">
-        SELECT file_path FROM text_file WHERE file_id = #{paperId} AND file_type = 'JSON'
-    </select>
     <insert id="addArtifact">
         INSERT INTO v2_parse_artifact (parse_id, paper_id, file_revision, legacy, storage_path, content_path, markdown_path,
                                        original_sha256, parser_fingerprint, manifest_sha256)
@@ -79,16 +76,6 @@
           WHERE storage_path = #{path}
              OR content_path LIKE #{path} || '/%'
              OR markdown_path LIKE #{path} || '/%')
-    </select>
-    <select id="migrationTargets" resultType="string">
-        SELECT paper_id FROM v2_paper WHERE paper_id &gt; #{after} AND (
-            (latest_parse_id IS NOT NULL AND latest_parse_id IS DISTINCT FROM published_parse_id)
-            OR (file_revision = 0 AND legacy_status = 'READY' AND published_parse_id IS NULL))
-        ORDER BY paper_id LIMIT #{limit}
-    </select>
-    <select id="legacyReady" resultType="boolean">
-        SELECT EXISTS (SELECT 1 FROM v2_paper WHERE paper_id = #{paperId}
-            AND file_revision = 0 AND legacy_status = 'READY' AND published_parse_id IS NULL)
     </select>
     <insert id="addBlocks">
         INSERT INTO v2_content_block (parse_id, sequence, block_type, body, page, image_path, attributes)

@@ -170,7 +170,6 @@ class CausalConfiguration {
     }
 
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "paperflow.ready-migration", havingValue = "false", matchIfMissing = true)
     ApplicationRunner causalStartupRunner(CausalBatchRunner runner, CausalReadModelRefresher refresher) {
         return args -> {
             runner.reconcileOnStartup();

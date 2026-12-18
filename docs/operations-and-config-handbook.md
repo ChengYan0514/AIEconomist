@@ -257,21 +257,7 @@ psql -h "$PAPERFLOW_DB_HOST" -p "${PAPERFLOW_DB_PORT:-5432}" \
   -f backend/src/main/resources/db/causal/V2__causal_projection_change.sql
 ```
 
-### 场景 D：如未来迁移旧备份库遇到历史 `READY` 论文
-
-平时运行不会再产生未归档 `READY` 论文；如果导入历史快照遇到待发布 `READY` 记录，使用内置幂等迁移命令：
-
-```bash
-# 1) 只读预演（不写库，导出 JSONL 报告）
-java -jar backend/target/paperflow-v2-0.1.0-SNAPSHOT.jar \
-  --migrate-ready --migration-user=<管理员用户名> --migration-output=var/ready-preview.jsonl
-
-# 2) 确认无异常后正式应用（可重复执行，第二次为严格无操作）
-java -jar backend/target/paperflow-v2-0.1.0-SNAPSHOT.jar \
-  --migrate-ready --migration-user=<管理员用户名> --migration-output=var/ready-applied.jsonl --apply
-```
-
-### 场景 E：遇到缓存损坏告警（`PARSE_CACHE_CORRUPT`）怎么处理
+### 场景 D：遇到缓存损坏告警（`PARSE_CACHE_CORRUPT`）怎么处理
 
 缓存损坏时系统**故意拒绝自动重算**，以防止静默掩盖磁盘/备份故障：
 1. 根据任务项错误信息找到对应的 `parse_id` 与目录 `parsed/<parse_id>/`。

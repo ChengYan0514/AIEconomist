@@ -29,9 +29,9 @@ public final class ParsePublication {
         return current;
     }
 
-    public void publish(ParseArtifact artifact, List<ContentBlock> blocks, UUID copyFrom, boolean existing) {
+    public void publish(ParseArtifact artifact, List<ContentBlock> blocks, UUID copyFrom) {
         UUID id = artifact.parseId();
-        if (!existing) require(text.addArtifact(artifact) == 1);
+        require(text.addArtifact(artifact) == 1);
         if (copyFrom != null) {
             require(text.copyBlocks(copyFrom, id) == blocks.size());
         } else if (blocks != null) {

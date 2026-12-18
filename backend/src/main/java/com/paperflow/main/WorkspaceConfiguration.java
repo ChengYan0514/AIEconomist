@@ -117,13 +117,6 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    ReadyMigration readyMigration(PaperService papers, FullTextStore store, ParsedContent content, ParseStorage storage,
-                                  ParsePublication publication, TransactionTemplate transactions, AuditLog audit,
-                                  com.paperflow.account.Accounts accounts) {
-        return new ReadyMigration(papers, store, content, storage, publication, transactions, audit, accounts);
-    }
-
-    @Bean
     OriginalArchive originalArchive(FileStorage files) {
         return new ZipOriginalArchive(files);
     }
@@ -173,7 +166,6 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "paperflow.ready-migration", havingValue = "false", matchIfMissing = true)
     ApplicationListener<ApplicationReadyEvent> startJobs(JobRunner runner, OriginalImports originals,
                                                           @Value("${paperflow.job-fallback-delay}") long delay, ParseStorage storage, FullTextStore text) {
         return event -> runner.start(delay, () -> {

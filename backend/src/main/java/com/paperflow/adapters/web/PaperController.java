@@ -2,7 +2,6 @@ package com.paperflow.adapters.web;
 
 import com.paperflow.adapters.files.FileStorage;
 import com.paperflow.paper.manage.PaperService;
-import com.paperflow.fulltext.ReadyMigration;
 import com.paperflow.paper.model.Paper;
 import com.paperflow.paper.model.PaperFilter;
 import com.paperflow.paper.model.PaperMetadata;
@@ -18,14 +17,12 @@ import java.security.Principal;
 @RequestMapping("/api/papers")
 public class PaperController {
     private final PaperService papers;
-    private final ReadyMigration migration;
     private final FileStorage files;
     private final AuditAttempt audit;
     private final VectorSearchService vectors;
 
-    public PaperController(PaperService papers, FileStorage files, AuditAttempt audit, VectorSearchService vectors, ReadyMigration migration) {
+    public PaperController(PaperService papers, FileStorage files, AuditAttempt audit, VectorSearchService vectors) {
         this.papers = papers;
-        this.migration = migration;
         this.files = files;
         this.audit = audit;
         this.vectors = vectors;
@@ -80,7 +77,7 @@ public class PaperController {
     @DeleteMapping("/{paperId}/archive")
     PaperView restore(@PathVariable String paperId, @RequestParam long version, Principal actor) {
         return view(audit.run(actor.getName(), "PAPER_RESTORE", "PAPER", paperId,
-                () -> migration.restore(paperId, version, actor.getName())));
+                () -> papers.restore(paperId, version, actor.getName())));
     }
 
     @PutMapping(path = "/{paperId}/file", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

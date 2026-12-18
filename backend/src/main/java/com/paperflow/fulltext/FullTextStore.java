@@ -5,7 +5,6 @@ import java.util.UUID;
 
 public interface FullTextStore {
     ParseArtifact artifact(UUID id);
-    String legacyContent(String paperId);
     int addArtifact(ParseArtifact artifact);
     String originalSha256(String paperId);
     int backfillSha256(String paperId, long revision, String path, String sha256);
@@ -19,8 +18,6 @@ public interface FullTextStore {
     boolean referencesDirectory(String path);
     List<ContentBlock> storedBlocks(UUID parseId);
     long countStoredBlocks(UUID parseId);
-    List<String> migrationTargets(String after, int limit);
-    boolean legacyReady(String paperId);
     int addBlocks(UUID parseId, List<ContentBlock> blocks);
     int markPublished(String paperId, UUID parseId);
     List<ContentBlock> blocks(UUID parseId, int size, long offset);

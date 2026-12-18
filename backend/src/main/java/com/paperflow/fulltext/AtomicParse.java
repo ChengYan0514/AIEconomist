@@ -122,7 +122,7 @@ public final class AtomicParse {
             fence(paper, key, execution);
             if (lease != null) lease.fence();
             requireTime(deadline);
-            publication.publish(artifact, blocks, copyFrom, false);
+            publication.publish(artifact, blocks, copyFrom);
             if (lease != null) lease.complete(artifact.parseId());
             execution.finished().accept(new Result(artifact.parseId(), copyFrom != null, false));
             requireTime(deadline);
