@@ -8,7 +8,6 @@
 接入使用原始 Python 处理函数，新增 `platform_entry.py` 作为任务适配入口，
 保留提取 prompts 和标准词表。与上游的修复差异：
 
-- `insert_data/pipeline_db.py`：将提前 return 移出循环，定义空 CSV 返回。
 - `insert_data/init_database.py`：修正连接模块，禁用默认删表重建；平台使用独立 Flyway 命令。
 - `requirements.txt` 与 `requirements.lock.txt`：修复依赖文件格式，补齐 scikit-learn 并固定验证环境。
 - `scripts/common.py`：关闭 SDK 重试，由任务客户端统一处理外呼预占、重试与兼容降级。
