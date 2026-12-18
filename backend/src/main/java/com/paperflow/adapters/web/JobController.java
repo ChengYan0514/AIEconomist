@@ -22,14 +22,19 @@ import static com.paperflow.adapters.web.WorkspaceAccess.CURRENT_ACCOUNT;
 @RestController
 @RequestMapping("/api")
 public class JobController {
-    private final JobService jobs;
+    private final JobQueries jobs;
+    private final JobSubmissions submissions;
+    private final JobRetries retries;
     private final OriginalImports originals;
     private final JobJson json;
     private final WorkspaceAccess access;
     private final AuditAttempt audit;
     private final VectorSubmission vectors;
 
-    public JobController(JobService jobs, OriginalImports originals, JobJson json, WorkspaceAccess access, AuditAttempt audit, VectorSubmission vectors) {
+    public JobController(JobQueries jobs, JobSubmissions submissions, JobRetries retries, OriginalImports originals,
+                         JobJson json, WorkspaceAccess access, AuditAttempt audit, VectorSubmission vectors) {
+        this.submissions = submissions;
+        this.retries = retries;
         this.jobs = jobs;
         this.originals = originals;
         this.json = json;
@@ -76,7 +81,7 @@ public class JobController {
             JobRequest.validateSubmission(request.kind(), request.force());
             access.requireJob(actor, request.kind(), "JOB_SUBMIT", String.valueOf(request.kind()));
             vectors.requireEnabled(request.kind());
-            return jobs.start(new JobRequest(request.kind(), request.paperIds(), request.sourceId(),
+            return submissions.start(new JobRequest(request.kind(), request.paperIds(), request.sourceId(),
                     request.yearFrom(), request.yearTo(), request.force()), actor.username());
         }));
     }
@@ -107,10 +112,10 @@ public class JobController {
     JobView retry(@PathVariable UUID jobId, @RequestAttribute(CURRENT_ACCOUNT) AccountAccess actor) {
         return view(audit.run(actor.username(), "JOB_RETRY", "JOB", jobId.toString(), () -> {
             var kind = jobs.get(jobId).kind();
-            if (kind == JobKind.PUBLISH) throw JobService.historicalPublish();
+            if (kind == JobKind.PUBLISH) throw JobRetries.historicalPublish();
             access.requireJob(actor, kind, "JOB_RETRY", jobId.toString());
             vectors.requireEnabled(kind);
-            return jobs.retry(jobId, actor.username());
+            return retries.retry(jobId, actor.username());
         }));
     }
 

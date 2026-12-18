@@ -6,7 +6,7 @@ import com.paperflow.adapters.files.MineruDeployment;
 import com.paperflow.adapters.files.MineruHealth;
 import com.paperflow.adapters.files.StorageInventory;
 import com.paperflow.adapters.persistence.DatabaseStatus;
-import com.paperflow.job.JobService;
+import com.paperflow.job.JobTargets;
 import com.paperflow.main.CausalConfiguration.CausalDatabase;
 import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.systemstatus.ConfigurationOverview;
@@ -81,7 +81,7 @@ class SystemStatusConfiguration {
         }
         var currentCausal = settings.current().causal();
         return new SystemStatus.Configuration(build.getVersion(), Math.min(limit, FileStorage.MAX_PDF_BYTES),
-                Math.min(limit, FileStorage.MAX_ZIP_BYTES), JobService.MAX_TARGETS,
+                Math.min(limit, FileStorage.MAX_ZIP_BYTES), JobTargets.MAX_TARGETS,
                 currentCausal.enabled(), currentCausal.defaultMode().name(), causal.maxBatchTargets(),
                 settings.current().vector().enabled(), vector.collection(), settings.current().vector().model(),
                 VectorOptions.DIMENSION);

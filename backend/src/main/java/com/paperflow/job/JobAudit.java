@@ -45,12 +45,12 @@ public final class JobAudit {
         }
     }
 
-    public void published(String actor, JobItem item, UUID retryOf, com.paperflow.fulltext.AtomicParse.Result result) {
+    public void published(String actor, JobItem item, UUID retryOf, UUID parseId, boolean cacheHit) {
         var summary = summary(item, "SUCCEEDED", null, item.fileRevision());
         summary.put("jobId", item.jobId());
         if (retryOf != null) summary.put("retryOf", retryOf);
-        summary.put("publishVersion", result.parseId());
-        summary.put("cacheHit", result.cacheHit());
+        summary.put("publishVersion", parseId);
+        summary.put("cacheHit", cacheHit);
         audit.record(actor, "PAPER_PUBLISH", "PAPER", item.paperId(), AuditOutcome.SUCCEEDED, summary);
     }
 

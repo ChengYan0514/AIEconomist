@@ -6,7 +6,6 @@ import com.paperflow.adapters.files.MineruContent;
 import com.paperflow.adapters.files.MineruTasks;
 import com.paperflow.adapters.files.MineruDeployment;
 import com.paperflow.adapters.files.ParseDirectories;
-import com.paperflow.adapters.files.ZipOriginalArchive;
 import com.paperflow.adapters.persistence.JournalMapper;
 import com.paperflow.adapters.persistence.PaperMapper;
 import com.paperflow.adapters.persistence.RemoteCausalJournalStore;
@@ -16,23 +15,9 @@ import com.paperflow.audit.AuditLog;
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.causal.graph.CausalReadModelStore;
 import com.paperflow.fulltext.*;
-import com.paperflow.job.ParseJobs;
-import com.paperflow.job.JobAudit;
-import com.paperflow.job.JobJson;
-import com.paperflow.job.JobService;
-import com.paperflow.job.JobStore;
-import com.paperflow.job.JobWorker;
-import com.paperflow.job.JobRunner;
-import com.paperflow.job.JobNotifications;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.context.ApplicationListener;
-import org.springframework.context.event.EventListener;
 import com.paperflow.openalex.OpenAlexService;
 import com.paperflow.openalex.OpenAlexStore;
-import com.paperflow.original.OriginalArchive;
-import com.paperflow.original.OriginalImports;
 import com.paperflow.paper.journal.JournalService;
 import com.paperflow.paper.journal.JournalStore;
 import com.paperflow.paper.manage.PaperService;
@@ -112,78 +97,7 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    ParseJobs parseJobs(JobStore jobs, JobJson json, PdfParser parser, AtomicParse atomic, TransactionTemplate transactions, JobAudit audit) {
-        return new ParseJobs(jobs, json, parser, atomic, transactions, audit);
-    }
-
-    @Bean
-    OriginalArchive originalArchive(FileStorage files) {
-        return new ZipOriginalArchive(files);
-    }
-
-    @Bean
-    JobJson jobJson(ObjectMapper mapper) {
-        return new JobJson(mapper);
-    }
-
-    @Bean
     AuditAttempt auditAttempt(AuditLog audit) {
         return new AuditAttempt(audit);
-    }
-
-    @Bean
-    JobAudit jobAudit(AuditLog audit) {
-        return new JobAudit(audit);
-    }
-
-    @Bean
-    JobNotifications jobNotifications(ApplicationEventPublisher events) {
-        return new JobNotifications(events);
-    }
-
-    @Bean
-    JobService jobService(JobStore jobs, PaperService papers, JobJson json, TransactionTemplate transactions,
-                          JobAudit audit, JobNotifications notifications, ParseJobs parsing) {
-        return new JobService(jobs, papers, json, transactions, audit, notifications, parsing);
-    }
-
-    @Bean
-    OriginalImports originalImports(OriginalArchive archive, JobService jobs, JobJson json, PaperService papers) {
-        return new OriginalImports(archive, jobs, json, papers);
-    }
-
-    @Bean
-    JobWorker jobWorker(JobStore jobs, JobJson json, OriginalImports originals, ParseJobs parsing,
-                        OpenAlexService openAlex, TransactionTemplate transactions, JobAudit audit) {
-        return new JobWorker(jobs, json, originals, parsing, openAlex, transactions, audit);
-    }
-
-    @Bean
-    JobRunner jobRunner(JobStore jobs, JobWorker worker, JobAudit audit, TransactionTemplate transactions,
-                        MineruProperties mineru, ParseStorage storage, ServiceSettingsService settings) {
-        return new JobRunner(jobs, worker, audit, transactions, () -> settings.current().mineru().timeout(),
-                storage::canStage, mineru.mineruInFlight());
-    }
-
-    @Bean
-    ApplicationListener<ApplicationReadyEvent> startJobs(JobRunner runner, OriginalImports originals,
-                                                          @Value("${paperflow.job-fallback-delay}") long delay, ParseStorage storage, FullTextStore text) {
-        return event -> runner.start(delay, () -> {
-            originals.cleanup();
-            storage.clean(text::referencesDirectory);
-        });
-    }
-
-    @Bean
-    JobWakeup jobWakeup(JobRunner runner, com.paperflow.vector.VectorJobWorker vectors) {
-        return new JobWakeup(runner, vectors);
-    }
-
-    record JobWakeup(JobRunner runner, com.paperflow.vector.VectorJobWorker vectors) {
-        @EventListener
-        void queued(JobNotifications.Queued event) {
-            runner.notify(event.kind());
-            vectors.request(event.kind());
-        }
     }
 }

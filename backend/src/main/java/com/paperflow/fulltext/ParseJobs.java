@@ -1,10 +1,8 @@
-package com.paperflow.job;
+package com.paperflow.fulltext;
 
-import com.paperflow.fulltext.AtomicParse;
 import com.paperflow.fulltext.ParseArtifact.CacheKey;
-import com.paperflow.fulltext.ParseTask;
-import com.paperflow.fulltext.PdfParser;
 import com.paperflow.fulltext.PdfParser.Profile;
+import com.paperflow.job.*;
 import com.paperflow.job.JobExecution.Outcome;
 import com.paperflow.paper.model.PaperConflict;
 
@@ -14,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-public final class ParseJobs {
+public final class ParseJobs implements JobHandler {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ParseJobs.class);
     private static final String PIPELINE = "atomic-parse-publish-v1";
     private final JobStore jobs;
@@ -25,21 +23,22 @@ public final class ParseJobs {
     private final JobAudit audit;
 
     public ParseJobs(JobStore jobs, JobJson json, PdfParser parser, AtomicParse atomic,
-                     org.springframework.transaction.support.TransactionTemplate transactions, JobAudit audit) {
+                     JobExecution execution, JobAudit audit) {
         this.jobs = jobs;
         this.json = json;
         this.parser = parser;
         this.atomic = atomic;
-        this.execution = new JobExecution(jobs, transactions, audit);
+        this.execution = execution;
         this.audit = audit;
     }
 
-    public Input input() {
+    public ParseInput input() {
         Profile profile = parser.profile();
-        return new Input(PIPELINE, profile.parserFingerprint(), profile.serviceIdentity());
+        return new ParseInput(PIPELINE, profile.parserFingerprint(), profile.serviceIdentity());
     }
 
-    void run(List<ClaimedJob> claims) {
+    @Override
+    public void run(List<ClaimedJob> claims) {
         var pending = new LinkedHashMap<ClaimedJob, AtomicParse.Pending>();
         var settled = ConcurrentHashMap.<ClaimedJob>newKeySet();
         try {
@@ -94,7 +93,7 @@ public final class ParseJobs {
     }
 
     private AtomicParse.Pending prepare(JobItem item, String actor) throws IOException {
-        var input = json.read(item.input(), Input.class);
+        var input = json.read(item.input(), ParseInput.class);
         if (!PIPELINE.equals(input.pipelineVersion())) {
             throw new PaperConflict("PARSE_PIPELINE_UNVERSIONED", "此解析任务来自旧流程，请使用新流程重试");
         }
@@ -127,10 +126,9 @@ public final class ParseJobs {
         execution.completed(item, actor, result.skipped()
                 ? new Outcome("SKIPPED", "已发布相同的解析产物", data, "ALREADY_PUBLISHED", item.fileRevision())
                 : new Outcome("SUCCEEDED", "解析及全文发布已完成", data, null, item.fileRevision()));
-        if (!result.skipped()) audit.published(actor, item, jobs.get(item.jobId()).retryOf(), result);
+        if (!result.skipped()) audit.published(actor, item, jobs.get(item.jobId()).retryOf(), result.parseId(), result.cacheHit());
     }
 
-    public record Input(String pipelineVersion, String parserFingerprint, String serviceIdentity) {}
     private record Checkpoint(String taskId, String fileId, boolean uploaded, String originalSha256,
                               String parserFingerprint, String serviceIdentity) {}
 }

@@ -2,7 +2,6 @@ package com.paperflow.original;
 
 import com.paperflow.job.*;
 import com.paperflow.paper.manage.PaperService;
-import com.paperflow.paper.model.Paper;
 import com.paperflow.paper.model.PaperMetadata;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,18 +14,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 public final class OriginalImports {
     private static final Logger LOG = LoggerFactory.getLogger(OriginalImports.class);
     public static final String PREFLIGHT_PATH = "preflightPath";
 
     private final OriginalArchive archive;
-    private final JobService jobs;
+    private final JobSubmissions jobs;
     private final JobJson json;
     private final PaperService papers;
 
-    public OriginalImports(OriginalArchive archive, JobService jobs, JobJson json, PaperService papers) {
+    public OriginalImports(OriginalArchive archive, JobSubmissions jobs, JobJson json, PaperService papers) {
         this.archive = archive;
         this.jobs = jobs;
         this.json = json;
@@ -57,15 +55,7 @@ public final class OriginalImports {
     }
 
     public JobSummary confirm(UUID id, String username) {
-        return jobs.confirm(id, username, this::confirmationDuplicates);
-    }
-
-    public OriginalArchive.Open open(String id) throws IOException {
-        return archive.open(id);
-    }
-
-    public void apply(OriginalArchive.Open zip, ImportRow row, Consumer<Paper> afterCreate) throws IOException {
-        zip.read(row, input -> papers.create(row.metadata(), input, row.type(), afterCreate));
+        return jobs.confirm(id, username, ImportRow.CONFIRMED_DUPLICATE, this::confirmationDuplicates);
     }
 
     public void cleanup() {

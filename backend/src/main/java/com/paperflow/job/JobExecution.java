@@ -9,27 +9,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 
-final class JobExecution {
+public final class JobExecution {
     private static final Logger log = LoggerFactory.getLogger(JobExecution.class);
     private final JobStore jobs;
     private final TransactionTemplate transactions;
     private final JobAudit audit;
 
-    JobExecution(JobStore jobs, TransactionTemplate transactions, JobAudit audit) {
+    public JobExecution(JobStore jobs, TransactionTemplate transactions, JobAudit audit) {
         this.jobs = jobs;
         this.transactions = transactions;
         this.audit = audit;
     }
 
-    void check(JobItem item) {
+    public void check(JobItem item) {
         if (!jobs.claimActive(item.jobId(), item.sequence())) throw expired();
     }
 
-    void fence(JobItem item) {
+    public void fence(JobItem item) {
         if (!jobs.fence(item.jobId(), item.sequence())) throw expired();
     }
 
-    void run(ClaimedJob claimed, Action action) {
+    public void run(ClaimedJob claimed, Action action) {
         JobItem item = claimed.item();
         String actor = claimed.username();
         try {
@@ -61,7 +61,7 @@ final class JobExecution {
         }
     }
 
-    void completed(JobItem item, String actor, Outcome outcome) {
+    public void completed(JobItem item, String actor, Outcome outcome) {
         if (!finish(item, actor, outcome)) throw expired();
     }
 
@@ -79,14 +79,14 @@ final class JobExecution {
         }));
     }
 
-    static JobConflict expired() {
+    public static JobConflict expired() {
         return new JobConflict("任务执行时间已到期");
     }
 
     @FunctionalInterface
-    interface Action {
+    public interface Action {
         void run() throws IOException, InterruptedException;
     }
 
-    record Outcome(String state, String message, String data, String code, Long revision) {}
+    public record Outcome(String state, String message, String data, String code, Long revision) {}
 }
