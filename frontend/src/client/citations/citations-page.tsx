@@ -12,7 +12,6 @@ import {
   listCitationTasks,
   subscribeCitationEvents,
   updateCitationReview,
-  type ClientBackendMode,
 } from "../api"
 import {
   clientCitationPath,
@@ -63,12 +62,10 @@ function consumeWritingHandoff(username?: string): WritingDraftHandoff | null {
 export function CitationsPage({
   taskId,
   moduleInfo,
-  mode,
   username,
 }: {
   taskId?: string
   moduleInfo?: ClientModule
-  mode: ClientBackendMode
   username?: string
 }) {
   const [historyCollapsed, setHistoryCollapsed] = useState(false)
@@ -119,7 +116,7 @@ export function CitationsPage({
   useEffect(() => {
     refreshHistory()
     return () => { historyReqRef.current.controller?.abort() }
-  }, [refreshHistory, mode])
+  }, [refreshHistory])
 
   useEffect(() => {
     if (taskId) return
@@ -175,7 +172,7 @@ export function CitationsPage({
     }
     loadTask(taskId)
     return () => { taskReqRef.current.controller?.abort() }
-  }, [taskId, mode, loadTask])
+  }, [taskId, loadTask])
 
   const isActive = task?.taskId === taskId && (task?.status === "QUEUED" || task?.status === "RUNNING")
 

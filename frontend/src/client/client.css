@@ -149,7 +149,6 @@
   gap: 6px;
 }
 
-.client-mode-toggle,
 .client-switch-link {
   display: flex;
   align-items: center;
@@ -164,11 +163,8 @@
   text-align: left;
   transition: background-color .12s ease, border-color .12s ease, color .12s ease;
 }
-.client-shell[data-rail="true"] .client-mode-toggle,
 .client-shell[data-rail="true"] .client-switch-link { justify-content: center; padding: 7px; }
-.client-mode-toggle:hover,
 .client-switch-link:hover { background: var(--surface); border-color: var(--border-hover); color: var(--ink); }
-.client-mode-toggle.is-mock { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
 
 .admin-client-switch {
   display: flex;
@@ -215,26 +211,6 @@
 }
 .client-topbar-left strong { color: var(--ink); font-weight: 600; }
 .client-topbar-right { display: flex; align-items: center; gap: 8px; }
-
-.client-mode-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: .75rem;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.client-mode-pill-action {
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font-weight: 600;
-  text-decoration: underline;
-  padding: 0 2px;
-}
 
 .client-stage-body {
   flex: 1;

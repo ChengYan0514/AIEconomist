@@ -3,7 +3,6 @@ import { useState, type FormEvent } from "react"
 import { Notice } from "../../components/shared"
 import { Button } from "../../components/ui/button"
 import { JournalPicker } from "../journal-picker"
-import { SAMPLE_CITATIONS_DRAFT } from "../mock-store"
 import {
   CITATION_STYLES,
   type CitationStyle,
@@ -12,6 +11,8 @@ import {
 } from "../types"
 
 const MAX_CHARS = 20_000
+const SAMPLE_CITATIONS_DRAFT =
+  "Raising the statutory minimum wage in low-wage local labor markets does not necessarily reduce aggregate employment, and instead primarily compresses the lower tail of the wage distribution. Moreover, unexpected monetary policy tightening transmits asymmetrically across firms, with financially constrained and younger firms reducing capital investment substantially more than unconstrained peers."
 
 export function DraftStudio({
   initialTitle = "",

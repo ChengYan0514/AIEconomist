@@ -50,7 +50,6 @@ Java Spring Boot 宿主 (backend/ :8095)
      - **论文写作智能体**（`PenTool` 图标，角标「待接入」）
    - 底部区：
      - 双端切换按钮（仅当账号具备至少一项管理端权限时显示：「切换至数据管理端」→ `/overview`）
-     - 离线前端演示开关（仅当开发模式或后端接口尚未就绪时可一键启用契约 Mock 数据预览，默认优先连接真实 `/api/client/*`）
      - 当前用户账号菜单（修改密码 / 退出登录）
 2. **模块内上下文边栏（如引文标注的「历史任务」抽屉/列表、问答的「历史会话」、写作的「文稿目录」）**：
    - 可折叠，支持快速新建、状态筛选与按时间回溯。
@@ -104,11 +103,9 @@ Java Spring Boot 宿主 (backend/ :8095)
          - 展示本地补全后的完整书目：标题、作者、年份、期刊名、DOI 链接、「本地库已收录」标记（`paperId != null`）以及支持度/置信度标签（`supportScore` / `confidence`）。
          - 可展开查看每篇文献对应的 **支持原文证据片段（`chunks`）**（含章节标题、原文引用块与 LLM 判定理由 `reason`）。
 
-### 3.2 前端接口适配与演示模式
+### 3.2 前端接口适配层
 
-前端通过独立契约适配层 `frontend/src/client/api.ts` 对接 `/api/client/*`：
-- 默认直连真实 `/api/client/*` API。
-- 当接口不可用（如返回 `404`）或用户在页面顶部切换「契约演示模式（Mock）」时，可切入符合 [openapi-client.yaml](openapi-client.yaml) 的本地模拟实现（包含完整阶段进度动画、可勾选重排的经济学示例文献、样式切换与 `.txt`/`.md`/`.bib` 导出），便于离线演示与交互验证。
+前端通过独立契约适配层 `frontend/src/client/api.ts` 直连真实 `/api/client/*` API 与 SSE 事件流（契约见 [openapi-client.yaml](openapi-client.yaml)）；需要演示引文工作流时，由后端 `PAPERFLOW_CLIENT_CITATIONS_PROVIDER=stub` 驱动提供完整后端持久化与 SSE 体验。
 
 ## 4. 模块二：学科知识问答（高完成度科研交互骨架）
 

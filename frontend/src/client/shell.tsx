@@ -2,14 +2,12 @@ import {
   ArrowLeftRight,
   BookCheck,
   ChevronDown,
-  FlaskConical,
   LogOut,
   Menu,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
   PenTool,
-  Radio,
   ShieldCheck,
   X,
 } from "lucide-react"
@@ -19,13 +17,7 @@ import { Modal } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { Brand } from "../components/workspace"
 import { usePermissions } from "../permissions"
-import {
-  getClientMode,
-  listClientModules,
-  setManualClientMock,
-  subscribeClientMode,
-  type ClientBackendMode,
-} from "./api"
+import { listClientModules } from "./api"
 import type { ClientModule, ClientModuleId, ClientModuleStatus } from "./types"
 import "./client.css"
 
@@ -62,17 +54,15 @@ export function ClientShell({
   page: string
   displayName: string
   logout: () => void
-  children: (ctx: { modules: ClientModule[]; mode: ClientBackendMode }) => ReactNode
+  children: (ctx: { modules: ClientModule[] }) => ReactNode
 }) {
   const { hasAdminAccess } = usePermissions()
   const [rail, setRail] = useState(readClientRail)
   const [expanded, setExpanded] = useState(false)
   const [passwordOpen, setPasswordOpen] = useState(false)
-  const [mode, setMode] = useState<ClientBackendMode>(getClientMode)
   const [modules, setModules] = useState<ClientModule[]>(DEFAULT_MODULES)
 
   useEffect(() => { setExpanded(false) }, [page])
-  useEffect(() => subscribeClientMode(() => setMode(getClientMode())), [])
 
   useEffect(() => {
     let active = true
@@ -80,7 +70,7 @@ export function ClientShell({
       .then((list) => { if (active && list.length) setModules(list) })
       .catch(() => {})
     return () => { active = false }
-  }, [mode])
+  }, [])
 
   function toggleRail() {
     setRail((prev) => {
@@ -127,13 +117,6 @@ export function ClientShell({
         </nav>
 
         <div className="client-rail-footer">
-          <button type="button" className={"client-mode-toggle" + (mode !== "live" ? " is-mock" : "")}
-            onClick={() => setManualClientMock(mode === "live")}
-            title={mode === "live" ? "当前直连后端 /api/client，点击切换前端契约演示模式" : "当前处于契约演示模式，点击切回真实后端"}>
-            {mode === "live" ? <Radio size={15} aria-hidden="true" /> : <FlaskConical size={15} aria-hidden="true" />}
-            {!rail && <span>{mode === "live" ? "真实后端模式" : mode === "mock-fallback" ? "契约演示（待合入）" : "契约演示模式"}</span>}
-          </button>
-
           {hasAdminAccess && <a href="/overview" className="client-switch-link" title={rail ? "切换至数据管理端" : undefined}>
             <ArrowLeftRight size={15} aria-hidden="true" />
             {!rail && <span>切换至数据管理端</span>}
@@ -165,23 +148,9 @@ export function ClientShell({
           <span className="breadcrumb-sep" aria-hidden="true">/</span>
           <strong>{activeModule?.name ?? "科研工作台"}</strong>
         </div>
-        <div className="client-topbar-right">
-          {mode === "mock-fallback" && (
-            <span className="client-mode-pill is-mock" role="status">
-              <FlaskConical size={13} aria-hidden="true" />
-              <span>后端接口尚未合入，已自动启用契约演示数据</span>
-            </span>
-          )}
-          {mode === "mock-manual" && (
-            <span className="client-mode-pill is-mock" role="status">
-              <FlaskConical size={13} aria-hidden="true" />
-              <span>契约演示模式</span>
-              <button type="button" className="client-mode-pill-action" onClick={() => setManualClientMock(false)}>切回真实后端</button>
-            </span>
-          )}
-        </div>
+        <div className="client-topbar-right" />
       </header>
-      <main className="client-stage-body">{children({ modules, mode })}</main>
+      <main className="client-stage-body">{children({ modules })}</main>
     </div>
 
     {passwordOpen && <Modal title="修改密码" description="密码更新后请重新登录。" onClose={() => setPasswordOpen(false)}>

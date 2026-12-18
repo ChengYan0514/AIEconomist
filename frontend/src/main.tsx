@@ -122,11 +122,11 @@ function App() {
     return <><Permissions.Provider value={permissions}>
       <Suspense fallback={<div className="boot-screen"><Loading label="正在加载科研工作台…" /></div>}>
         <ClientShell key={accountKey} page={activeClientPath} displayName={session.data.displayName} logout={logout}>
-          {({ modules, mode }) => {
+          {({ modules }) => {
             const modById = new Map(modules.map((m) => [m.id, m]))
             if (!clientModule || clientModule === "citations") {
               return <CitationsPage taskId={clientParam ? decodeURIComponent(clientParam) : undefined}
-                moduleInfo={modById.get("citations")} mode={mode} username={accountKey} />
+                moduleInfo={modById.get("citations")} username={accountKey} />
             }
             if (clientModule === "qa" && !clientParam) return <QaPage moduleInfo={modById.get("qa")} />
             if (clientModule === "writing" && !clientParam) return <WritingPage moduleInfo={modById.get("writing")} username={accountKey} />
