@@ -34,6 +34,10 @@ class EnvConfigDriftTest {
         }
         assertThat(duplicates).as("duplicate keys in .env.example").isEmpty();
 
+        var inventory = Files.readAllLines(repoRoot.resolve("backend/src/main/resources/configuration-catalog.txt"))
+                .stream().filter(line -> !line.startsWith("#")).map(line -> line.split("[|]")[0]).toList();
+        assertThat(inventory).containsExactlyInAnyOrderElementsOf(documented);
+
         Set<String> referenced = new HashSet<>();
         for (String relative : List.of(
                 "backend/src/main/resources/application.yml",
@@ -51,6 +55,25 @@ class EnvConfigDriftTest {
         assertThat(documented)
                 .as(".env.example must stay in sync with runtime environment variable references")
                 .containsExactlyInAnyOrderElementsOf(referenced);
+    }
+
+    @Test
+    void inventoryBindingsAndInlineDefaultsMatchTheActualConfiguration() throws IOException {
+        Path root = findRepoRoot().resolve("backend/src/main");
+        String sources = Files.readString(root.resolve("resources/application.yml"))
+                + Files.readString(root.resolve("java/com/paperflow/main/SettingsConfiguration.java"))
+                + Files.readString(root.resolve("java/com/paperflow/main/VectorConfiguration.java"));
+        var yaml = new org.springframework.boot.env.YamlPropertySourceLoader()
+                .load("app", new org.springframework.core.io.ClassPathResource("application.yml")).get(0);
+        for (String line : Files.readAllLines(root.resolve("resources/configuration-catalog.txt"))) {
+            if (line.startsWith("#")) continue;
+            String[] columns = line.split("[|]", -1);
+            assertThat(columns).hasSize(6);
+            String binding = columns[5];
+            String prefix = "${" + columns[0] + ":";
+            if (binding.startsWith("=")) assertThat(sources).contains(prefix + binding.substring(1) + "}");
+            else if (!binding.isEmpty()) assertThat(yaml.getProperty(binding)).as(columns[0]).asString().startsWith(prefix);
+        }
     }
 
     @Test

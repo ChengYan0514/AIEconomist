@@ -6,6 +6,7 @@ import argparse
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,29 +28,12 @@ INTERNAL_ENGINE_VARS = {
     "CAUSAL_MAX_CALLS",
 }
 
-# Tier 2 variables managed by Admin UI ("系统管理 → 服务配置")
-UI_MANAGED_VARS = {
-    "PAPERFLOW_MINERU_URL",
-    "PAPERFLOW_MINERU_TIER",
-    "PAPERFLOW_MINERU_TIMEOUT",
-    "PAPERFLOW_CAUSAL_ENABLED",
-    "PAPERFLOW_CAUSAL_DEFAULT_MODE",
-    "PAPERFLOW_CAUSAL_ENGINE_URL",
-    "PAPERFLOW_CAUSAL_MAX_CALLS",
-    "CAUSAL_CHAT_BASE_URL",
-    "CAUSAL_CHAT_MODEL",
-    "CAUSAL_CHAT_API_KEY",
-    "CAUSAL_ENABLE_THINKING",
-    "CAUSAL_THINKING_STYLE",
-    "CAUSAL_EMBEDDING_BASE_URL",
-    "CAUSAL_EMBEDDING_MODEL",
-    "CAUSAL_EMBEDDING_API_KEY",
-    "PAPERFLOW_VECTOR_ENABLED",
-    "VECTOR_EMBEDDING_BASE_URL",
-    "VECTOR_EMBEDDING_MODEL",
-    "VECTOR_EMBEDDING_DIM",
-    "VECTOR_EMBEDDING_API_KEY",
-}
+CATALOG = ROOT / "backend/src/main/resources/configuration-catalog.txt"
+CATALOG_ROWS = [
+    line.split("|") for line in CATALOG.read_text(encoding="utf-8").splitlines()
+    if line and not line.startswith("#")
+]
+UI_MANAGED_VARS = {row[0] for row in CATALOG_ROWS if len(row) == 6 and row[3] == "服务"}
 
 CHOICES = {
     "CAUSAL_ENGINE_WORKER_MODE": ("pool", "subprocess"),
@@ -110,6 +94,20 @@ def collect_code_env_vars() -> set[str]:
     return found
 
 
+def check_reference(markdown: str, documented: set[str]) -> list[str]:
+    # Only the first column identifies an entry. Other cells may cross-reference it.
+    rows = Counter(re.findall(r"^\|\s*`([A-Z][A-Z0-9_]*)`\s*\|", markdown, re.MULTILINE))
+    errors = []
+    for key in sorted(documented - rows.keys()):
+        errors.append(f"configuration-reference.md is missing {key}")
+    for key in sorted(rows.keys() - documented):
+        errors.append(f"configuration-reference.md lists unknown key {key}")
+    for key, count in rows.items():
+        if count > 1:
+            errors.append(f"configuration-reference.md repeats {key}")
+    return errors
+
+
 def check_repo(example_path: Path) -> tuple[list[str], dict[str, str], set[str]]:
     errors: list[str] = []
     if not example_path.is_file():
@@ -118,6 +116,9 @@ def check_repo(example_path: Path) -> tuple[list[str], dict[str, str], set[str]]
     required_active, documented, duplicates = parse_env_file(example_path)
     if duplicates:
         errors.append(f".env.example contains duplicate keys: {', '.join(sorted(set(duplicates)))}")
+
+    if any(len(row) != 6 for row in CATALOG_ROWS) or Counter(row[0] for row in CATALOG_ROWS) != Counter(documented):
+        errors.append("configuration-catalog.txt must contain one six-column entry for every .env.example key")
 
     code_vars = collect_code_env_vars()
     undocumented = sorted(code_vars - documented)
@@ -207,7 +208,8 @@ def check_local_env(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check Paperflow .env.example and .env drift.")
-    parser.add_argument("--repo-only", action="store_true", help="Only validate .env.example against codebase.")
+    parser.add_argument("--repo-only", action="store_true",
+                        help="Check code, template and configuration reference without reading .env.")
     parser.add_argument("--env", type=Path, default=ROOT / ".env", help="Path to local .env file.")
     parser.add_argument("--check-paths", action="store_true", help="Also verify PAPERFLOW_STORAGE exists and is writable.")
     args = parser.parse_args()
@@ -216,15 +218,20 @@ def main() -> int:
     errors, required_active, documented = check_repo(example_path)
     warnings: list[str] = []
 
-    if not args.repo_only:
-        if args.env.is_file():
-            env_errors, env_warnings = check_local_env(
-                args.env, set(required_active), documented, args.check_paths
-            )
-            errors.extend(env_errors)
-            warnings.extend(env_warnings)
+    if args.repo_only:
+        reference = ROOT / "docs/configuration-reference.md"
+        if reference.is_file():
+            errors.extend(check_reference(reference.read_text(encoding="utf-8"), documented))
         else:
-            warnings.append(f"Local env file not found ({args.env}); ran repo-level checks only.")
+            errors.append(f"Missing configuration reference: {reference}")
+    elif args.env.is_file():
+        env_errors, env_warnings = check_local_env(
+            args.env, set(required_active), documented, args.check_paths
+        )
+        errors.extend(env_errors)
+        warnings.extend(env_warnings)
+    else:
+        warnings.append(f"Local env file not found ({args.env}); ran template checks only.")
 
     for warning in warnings:
         print(f"[WARN] {warning}")
