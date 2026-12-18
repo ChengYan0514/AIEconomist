@@ -75,7 +75,7 @@ export function Library() {
   )
   const canSelect = !archived && (canProcess || canCausalExtract)
   const [page, setPage] = useState(0)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [selected, setSelected] = useState<Map<string, Paper>>(new Map())
   const [dialog, setDialog] = useState<"upload" | "archive" | "process" | "confirm-causal" | "vector-overview" | "vector-search" | null>(null)
   const [previewPaper, setPreviewPaper] = useState<Paper | null>(null)
   const [density, setDensity] = useTableDensity()
@@ -93,7 +93,7 @@ export function Library() {
       setShowMoreFilters(true)
     }
     setPage(0)
-    setSelected(new Set())
+    setSelected(new Map())
   }, [loc.search])
 
   const query = params({ q: filter.q, sourceId: filter.sourceId, yearFrom: filter.yearFrom,
@@ -114,10 +114,10 @@ export function Library() {
   function partitionSelectedForCausal() {
     const executable: string[] = []
     let skippedCount = 0
-    for (const id of selected) {
-      const paper = rows.find((r) => r.paperId === id)
-      const st = paper ? resolveCausalStatus(paper) : undefined
-      const eligible = paper && !paper.archived && paper.status === "PUBLISHED" && Boolean(paper.matchedWorkId)
+    for (const [id, selectedPaper] of selected) {
+      const paper = rows.find((row) => row.paperId === id) ?? selectedPaper
+      const st = resolveCausalStatus(paper)
+      const eligible = !paper.archived && paper.status === "PUBLISHED" && Boolean(paper.matchedWorkId)
       if (eligible && (st === "NOT_EXTRACTED" || st === "FAILED")) {
         executable.push(id)
       } else {
@@ -153,7 +153,7 @@ export function Library() {
         ? `正在对 ${executable.length} 篇论文发起因果抽取（自动跳过 ${skippedCount} 篇不可抽取论文）。`
         : `正在对 ${executable.length} 篇论文发起因果抽取。`
       setCausalLaunchNotice(notice)
-      setSelected(new Set())
+      setSelected(new Map())
       setOptimisticCausalStatus((prev) => {
         const next = { ...prev }
         executable.forEach((id) => { next[id] = "EXTRACTING" })
@@ -193,7 +193,7 @@ export function Library() {
   function applyFilter(next: FilterState, nextArchived = archived) {
     syncUrl(next, nextArchived)
     setPage(0)
-    setSelected(new Set())
+    setSelected(new Map())
     setFilter(next)
     setDraft(next)
     setArchived(nextArchived)
@@ -203,22 +203,22 @@ export function Library() {
     syncUrl(filter, value)
     setArchived(value)
     setPage(0)
-    setSelected(new Set())
+    setSelected(new Map())
   }
 
-  function toggle(id: string) {
+  function toggle(paper: Paper) {
     setSelected((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      const next = new Map(current)
+      if (next.has(paper.paperId)) next.delete(paper.paperId)
+      else next.set(paper.paperId, paper)
       return next
     })
   }
   const allChecked = rows.length > 0 && rows.every((paper) => selected.has(paper.paperId))
   function togglePage() {
     setSelected((current) => {
-      const next = new Set(current)
-      rows.forEach((paper) => allChecked ? next.delete(paper.paperId) : next.add(paper.paperId))
+      const next = new Map(current)
+      rows.forEach((paper) => allChecked ? next.delete(paper.paperId) : next.set(paper.paperId, paper))
       return next
     })
   }
@@ -364,7 +364,7 @@ export function Library() {
         <div className="bulk-bar">
           <div className="bulk-bar-left">
             <span role="status" className="bulk-bar-count">已选择 {selected.size} 篇</span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setSelected(new Set())}>取消选择</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setSelected(new Map())}>取消选择</Button>
           </div>
           <div className="bulk-bar-actions">
             {canProcess && (
@@ -379,7 +379,7 @@ export function Library() {
             )}
             {canCausalExtract && (
               <Button asChild variant="outline" size="sm">
-                <a href={extractionEntryHref({ mode: "PAPER_IDS", ids: [...selected] })}><Play size={14} aria-hidden="true" />高级抽取</a>
+                <a href={extractionEntryHref({ mode: "PAPER_IDS", ids: [...selected.keys()] })}><Play size={14} aria-hidden="true" />高级抽取</a>
               </Button>
             )}
           </div>
@@ -440,7 +440,7 @@ export function Library() {
                       <input
                         type="checkbox"
                         checked={selected.has(paper.paperId)}
-                        onChange={() => toggle(paper.paperId)}
+                        onChange={() => toggle(paper)}
                         aria-label={"选择 " + (paper.title || paper.paperId)}
                       />
                     </td>
@@ -516,7 +516,7 @@ export function Library() {
       <div className="modal-body"><VectorOverview canSync={canJob("VECTOR_SYNC")} /></div>
     </Modal>}
     {dialog === "vector-search" && <Modal title="正文混合检索" onClose={() => setDialog(null)}><VectorSearch /></Modal>}
-    {canProcess && dialog === "process" && <ProcessPapers ids={[...selected]} defaultSourceId={filter.sourceId} close={() => setDialog(null)} />}
+    {canProcess && dialog === "process" && <ProcessPapers ids={[...selected.keys()]} defaultSourceId={filter.sourceId} close={() => setDialog(null)} />}
     {canCausalExtract && dialog === "confirm-causal" && causalPartition && (
       <Modal
         title="确认发起批量因果抽取"
