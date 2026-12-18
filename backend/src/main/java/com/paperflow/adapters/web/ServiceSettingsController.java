@@ -1,11 +1,12 @@
 package com.paperflow.adapters.web;
 
 import com.paperflow.settings.SecretBox;
-import com.paperflow.settings.ServiceConnectivityProber;
-import com.paperflow.settings.ServiceConnectivityProber.ProbeResult;
+import com.paperflow.adapters.settings.ServiceConnectivityProber;
+import com.paperflow.adapters.settings.ServiceConnectivityProber.ProbeResult;
 import com.paperflow.settings.ServiceSettings;
 import com.paperflow.settings.ServiceSettingsService;
-import com.paperflow.settings.ServiceSettingsService.*;
+import com.paperflow.settings.SettingsUpdate;
+import com.paperflow.settings.SettingsUpdate.VectorUpdate;
 import com.paperflow.settings.ThinkingStyle;
 import com.paperflow.vector.VectorCompatibility;
 import com.paperflow.vector.VectorIndex;
@@ -68,7 +69,7 @@ public class ServiceSettingsController {
     }
 
     @PutMapping
-    public SettingsView update(@RequestBody UpdateCommand request, Principal actor) {
+    public SettingsView update(@RequestBody SettingsUpdate request, Principal actor) {
         var saved = settings.update(actor.getName(), request);
         if (request.vector() != null) compatibility.invalidate();
         return SettingsView.from(saved);

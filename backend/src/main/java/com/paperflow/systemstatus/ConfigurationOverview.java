@@ -1,13 +1,13 @@
 package com.paperflow.systemstatus;
 
 import com.paperflow.settings.ServiceSettings;
-import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.settings.SettingsSnapshot;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 public final class ConfigurationOverview {
     public record Item(String key, String label, String module, String layer, String target,
@@ -16,10 +16,10 @@ public final class ConfigurationOverview {
     private record Field(String name, Object value) {}
 
     private final List<Item> startup;
-    private final ServiceSettingsService settings;
+    private final Supplier<SettingsSnapshot> settings;
     private final Predicate<ServiceSettings.MineruConfig> deployed;
 
-    public ConfigurationOverview(List<Item> startup, ServiceSettingsService settings,
+    public ConfigurationOverview(List<Item> startup, Supplier<SettingsSnapshot> settings,
                                  Predicate<ServiceSettings.MineruConfig> deployed) {
         this.startup = List.copyOf(startup);
         this.settings = settings;
@@ -27,7 +27,7 @@ public final class ConfigurationOverview {
     }
 
     public Report read() {
-        var snapshot = settings.snapshot();
+        var snapshot = settings.get();
         var warnings = new ArrayList<String>();
         if (snapshot.invalid()) warnings.add("数据库中的服务配置无法加载，本实例正使用启动值。请核对后再保存。");
         if (!deployed.test(snapshot.current().mineru())) {

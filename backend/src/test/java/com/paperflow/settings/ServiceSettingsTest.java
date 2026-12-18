@@ -7,7 +7,7 @@ import com.paperflow.audit.model.AuditFilter;
 import com.paperflow.audit.model.AuditOutcome;
 import com.paperflow.causal.model.IngestionMode;
 import com.paperflow.settings.ServiceSettings.*;
-import com.paperflow.settings.ServiceSettingsService.*;
+import com.paperflow.settings.SettingsUpdate.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -66,7 +66,7 @@ class ServiceSettingsTest {
                 null, null);
         RecordingAudit audit = new RecordingAudit();
         ServiceSettingsService service = new ServiceSettingsService(
-                store, defaults, new SecretBox("unit-test-secret"), new ObjectMapper(), audit, new NoopTx());
+                store, new StoredSettingsCodec(defaults, new SecretBox("unit-test-secret"), new ObjectMapper()), audit, new NoopTx());
 
         store.rawJson = "{\"mineru\":{\"tier\":\"\",\"url\":\"\"},\"causal\":{\"enabled\":false}}";
         assertThat(service.snapshot().stored()).containsExactlyInAnyOrder("mineru.tier", "causal.enabled");
@@ -74,7 +74,7 @@ class ServiceSettingsTest {
         assertThat(service.snapshot().stored()).hasSize(2);
 
         // 1. Configure DeepSeek Chat + SiliconFlow Embedding + custom MinerU port
-        ServiceSettings saved = service.update("admin", new UpdateCommand(
+        ServiceSettings saved = service.update("admin", new SettingsUpdate(
                 new MineruUpdate("http://127.0.0.1:19002", "standard", 1800),
                 new CausalUpdate(true, "http://127.0.0.1:19003", "STANDARDIZED", 1500),
                 new ChatUpdate("https://api.deepseek.com/v1", "deepseek-chat", "sk-ds-secret9999", false, false, "AUTO"),
@@ -92,7 +92,7 @@ class ServiceSettingsTest {
         assertThat(audit.summaries.toString()).doesNotContain("sk-ds-secret9999").doesNotContain("sk-sf-secret8888");
 
         // 2. Blank apiKey preserves existing secret when editing other fields
-        ServiceSettings kept = service.update("admin", new UpdateCommand(
+        ServiceSettings kept = service.update("admin", new SettingsUpdate(
                 null, null,
                 new ChatUpdate("https://api.deepseek.com/v1", "deepseek-chat", "", false, true, "THINKING_OBJECT"),
                 null));
@@ -102,7 +102,7 @@ class ServiceSettingsTest {
         assertThat(kept.chat().thinkingStyle()).isEqualTo(ThinkingStyle.THINKING_OBJECT);
 
         // 3. Switching to keyless local model with clearApiKey=true removes secret
-        ServiceSettings local = service.update("admin", new UpdateCommand(
+        ServiceSettings local = service.update("admin", new SettingsUpdate(
                 null, null,
                 new ChatUpdate("http://127.0.0.1:8000/v1", "Qwen3-32B", "", true, false, "AUTO"),
                 new EmbeddingUpdate("http://127.0.0.1:8001/v1", "bge-m3", "", true),
@@ -115,7 +115,7 @@ class ServiceSettingsTest {
                 .isEqualTo(ThinkingStyle.CHAT_TEMPLATE_KWARGS);
 
         // 4. Rejects invalid URL
-        assertThatThrownBy(() -> service.update("admin", new UpdateCommand(
+        assertThatThrownBy(() -> service.update("admin", new SettingsUpdate(
                 new MineruUpdate("ftp://bad-host:18002", "", 3600), null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class);
     }

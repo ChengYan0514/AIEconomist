@@ -1,7 +1,9 @@
-package com.paperflow.settings;
+package com.paperflow.adapters.settings;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.paperflow.settings.ServiceSettings;
+import com.paperflow.settings.ThinkingStyle;
 
 import java.net.URI;
 import java.net.http.HttpClient;

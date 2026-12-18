@@ -36,7 +36,7 @@ class SystemStatusConfiguration {
                                                 CausalProperties causal, MineruProperties mineru,
                                                 ServiceSettingsService settings) throws IOException {
         var deployment = new MineruDeployment(workspace.mineruUrl(), mineru.mineruDeploymentVersion(), mineru.mineruInstanceId());
-        return new ConfigurationOverview(new StartupInventory(env, workspace, causal).read(), settings, deployment::matches);
+        return new ConfigurationOverview(new StartupInventory(env, workspace, causal).read(), settings::snapshot, deployment::matches);
     }
 
     @Bean

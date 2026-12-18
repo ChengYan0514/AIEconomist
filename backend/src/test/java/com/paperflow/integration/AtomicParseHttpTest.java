@@ -8,6 +8,7 @@ import com.paperflow.job.JobStore;
 import com.paperflow.job.JobWorker;
 import com.paperflow.main.Paperflow;
 import com.paperflow.settings.ServiceSettingsService;
+import com.paperflow.settings.SettingsUpdate;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -161,8 +162,8 @@ class AtomicParseHttpTest {
     }
 
     private void changeTier(String tier) {
-        settings.update("integration", new ServiceSettingsService.UpdateCommand(
-                new ServiceSettingsService.MineruUpdate(null, tier, null), null, null, null));
+        settings.update("integration", new SettingsUpdate(
+                new SettingsUpdate.MineruUpdate(null, tier, null), null, null, null));
     }
 
     private UUID pointer(String paper) {

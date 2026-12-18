@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.adapters.persistence.JdbcServiceSettingsStore;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.settings.SecretBox;
-import com.paperflow.settings.ServiceConnectivityProber;
+import com.paperflow.adapters.settings.ServiceConnectivityProber;
+import com.paperflow.settings.StoredSettingsCodec;
 import com.paperflow.settings.ServiceSettings;
 import com.paperflow.settings.ServiceSettings.*;
 import com.paperflow.settings.ServiceSettingsService;
@@ -61,7 +62,7 @@ class SettingsConfiguration {
                         ThinkingStyle.parse(thinkingStyle, ThinkingStyle.AUTO)),
                 new EmbeddingModelConfig(embBaseUrl, embModel, embApiKey),
                 new VectorConfig(vectorEnabled, vectorUrl, vectorModel, vectorDim, vectorKey), null, null);
-        return new ServiceSettingsService(store, defaults, secrets, json, audit, transactions);
+        return new ServiceSettingsService(store, new StoredSettingsCodec(defaults, secrets, json), audit, transactions);
     }
 
     @Bean
