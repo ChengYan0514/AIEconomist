@@ -110,7 +110,11 @@ class OpenAlexReviewHttpTest {
             lock.setString(1, paper);
             lock.executeQuery().close();
             new Thread(response, "test-candidate-confirmation").start();
-            awaitBlockedPaperLock();
+            try (var statement = connection.createStatement();
+                 var pid = statement.executeQuery("SELECT pg_backend_pid()")) {
+                pid.next();
+                awaitBlockedPaperLock(pid.getInt(1));
+            }
             await(start(json.createObjectNode().put("kind", "METADATA").put("sourceId", "S123").put("yearFrom", 2030)));
             connection.commit();
         }
@@ -120,12 +124,12 @@ class OpenAlexReviewHttpTest {
         mvc.perform(get("/api/papers/{id}", paper).session(admin)).andExpect(jsonPath("$.matchedWorkId").isEmpty());
     }
 
-    private void awaitBlockedPaperLock() throws InterruptedException {
+    private void awaitBlockedPaperLock(int blocker) throws InterruptedException {
         for (int attempt = 0; attempt < 100; attempt++) {
             if (Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS (SELECT FROM pg_stat_activity WHERE wait_event_type = 'Lock'
-                                   AND query LIKE '%SELECT 1 FROM v2_paper WHERE paper_id = % FOR UPDATE%')
-                    """, Boolean.class))) return;
+                                   AND ? = ANY(pg_blocking_pids(pid)))
+                    """, Boolean.class, blocker))) return;
             Thread.sleep(30);
         }
         throw new AssertionError("Confirmation did not reach the paper lock");
