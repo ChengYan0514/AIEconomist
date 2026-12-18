@@ -79,6 +79,7 @@ test("系统管理员停用、恢复及重置用户，用户先设置个人密�
   await event.getByText("需设置个人密码", { exact: true }).waitFor()
   assert.equal(await event.getByText(temporary, { exact: true }).count(), 0)
   await event.getByRole("link", { name: "查看用户" }).click()
+  await admin.getByRole("heading", { name: "用户管理" }).waitFor()
   await row.getByText(username, { exact: true }).waitFor()
 }))
 

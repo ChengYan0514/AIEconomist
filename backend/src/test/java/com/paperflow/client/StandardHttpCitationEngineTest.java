@@ -95,6 +95,54 @@ class StandardHttpCitationEngineTest {
         }
     }
 
+    @Test
+    void cachesHealthBrieflyInvalidatesOnRealRequestErrorAndSupportsCursor() throws Exception {
+        try (var server = new EngineHttpFixture()) {
+            var healthCalls = new AtomicInteger();
+            var healthy = new AtomicBoolean(true);
+            var failSubmit = new AtomicBoolean(false);
+            server.route("/v1/health", exchange -> {
+                healthCalls.incrementAndGet();
+                reply(exchange, healthy.get() ? 200 : 503, healthy.get() ? "{\"status\":\"ok\"}" : "{}");
+            });
+            server.route("/v1/citation-runs", exchange -> reply(exchange, failSubmit.get() ? 503 : 202,
+                    failSubmit.get() ? "{}" : "{\"engineRunId\":\"run_cursor\"}"));
+            var queries = new ArrayList<String>();
+            var polls = new AtomicInteger();
+            server.route("/v1/citation-runs/run_cursor", exchange -> {
+                queries.add(exchange.getRequestURI().getQuery());
+                if (polls.getAndIncrement() == 0) {
+                    reply(exchange, 200, """
+                            {"status":"RUNNING","nextCursor":"e1","events":[
+                              {"stage":"PARSE_TEXT","eventType":"STAGE_STARTED","progress":0.2,"message":"p1"}]}
+                            """);
+                } else {
+                    reply(exchange, 200, """
+                            {"status":"SUCCEEDED","nextCursor":"e2","events":[
+                              {"stage":"RANK_EVIDENCE","eventType":"STAGE_STARTED","progress":0.7,"message":"p2"}],
+                             "result":{"statements":[],"initialSelectedReferenceIds":{},"warnings":[]}}
+                            """);
+                }
+            });
+            try (var engine = engine(server)) {
+                assertThat(engine.isHealthy()).isTrue();
+                assertThat(engine.isHealthy()).isTrue();
+                assertThat(healthCalls.get()).isEqualTo(1);
+                var stages = new ArrayList<CitationStage>();
+                engine.execute(REQUEST, update -> stages.add(update.stage()), () -> false);
+                assertThat(stages).containsExactly(CitationStage.PARSE_TEXT, CitationStage.RANK_EVIDENCE);
+                assertThat(queries).containsExactly(null, "after=e1");
+
+                healthy.set(false);
+                failSubmit.set(true);
+                assertThatExceptionOfType(EngineFailure.class)
+                        .isThrownBy(() -> engine.execute(REQUEST, update -> {}, () -> false));
+                assertThat(engine.isHealthy()).isFalse();
+                assertThat(healthCalls.get()).isEqualTo(2);
+            }
+        }
+    }
+
     private StandardHttpCitationEngine engine(EngineHttpFixture server) {
         return new StandardHttpCitationEngine(server.url(), Duration.ofSeconds(3), Duration.ofMillis(10), JSON);
     }

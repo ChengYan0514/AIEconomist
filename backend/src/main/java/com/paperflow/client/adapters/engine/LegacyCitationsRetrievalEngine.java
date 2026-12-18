@@ -35,24 +35,38 @@ public final class LegacyCitationsRetrievalEngine implements CitationEngine {
     }
 
     @Override
+    public void close() {
+        http.close();
+    }
+
+    @Override
     public CitationResult execute(EngineRequest request, ProgressSink sink, CancellationSignal cancelled)
             throws InterruptedException {
         var run = http.run(cancelled);
-        var submitted = run.exchange("POST", JOBS, body(request), 201);
+        var submitted = run.exchange(CitationEngineHttp.Op.SUBMIT, "POST", JOBS, body(request), 201);
         var path = http.runPath(JOBS, submitted, "job_id");
         sink.runStarted(submitted.path("job_id").asText());
         int delivered = 0;
+        String cursor = null;
         while (true) {
-            var reply = run.exchange("GET", path, null, 200);
-            var events = run.exchange("GET", path + "/events", null, 200);
-            for (; delivered < events.size(); delivered++) {
-                publish(events.get(delivered), sink);
+            var reply = run.exchange(CitationEngineHttp.Op.POLL, "GET", path, null, 200);
+            var eventsPath = cursor == null ? path + "/events" : http.withQuery(path + "/events", "after", cursor);
+            var rawEvents = run.exchange(CitationEngineHttp.Op.POLL, "GET", eventsPath, null, 200);
+            var events = rawEvents.isObject() && rawEvents.has("events") ? rawEvents.path("events") : rawEvents;
+            int start = cursor == null ? delivered : 0;
+            for (int index = start; index < events.size(); index++) {
+                publish(events.get(index), sink);
                 cancelled.check();
             }
+            if (cursor == null) delivered = Math.max(delivered, events.size());
+            String nextCursor = rawEvents.isObject() ? rawEvents.path("next_cursor").asText("") : "";
+            if (!nextCursor.isBlank()) cursor = nextCursor;
             switch (reply.path("status").asText()) {
-                case "succeeded": return LegacyCitationResult.read(reply);
+                case "succeeded":
+                    cancelled.check();
+                    return LegacyCitationResult.read(reply);
                 case "failed": throw new EngineFailure("CITATION_ENGINE_FAILED", "引文引擎运行失败");
-                case "pending", "running": run.pause(); break;
+                case "pending", "running": run.awaitNextPoll(); break;
                 default: throw new EngineFailure("CITATION_ENGINE_FAILED", "引擎返回了无效的任务状态");
             }
         }

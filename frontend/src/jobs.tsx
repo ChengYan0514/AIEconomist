@@ -1,6 +1,6 @@
 import { ArrowLeft, CalendarDays, ClipboardList, FileArchive, RotateCcw, Workflow } from "lucide-react"
-import { useEffect, useState } from "react"
-import { api, dateLabel, errorMessage, jobPath, paperPath, params, useQuery } from "./api"
+import { useCallback, useState } from "react"
+import { api, dateLabel, errorMessage, jobPath, paperPath, params, useQuery, useVisibilityPolling } from "./api"
 import { Empty, JobChip, JobProgress, Loading, Modal, Notice, Pagination, StatusBadge, TableDensityControl, TableSkeleton, jobKinds, jobLabels, useTableDensity } from "./components/shared"
 import { Button } from "./components/ui/button"
 import { SectionHeader } from "./components/workspace"
@@ -215,9 +215,9 @@ function active(job: Job) {
 }
 
 function useRefresh(running: boolean, first: () => void, second?: () => void) {
-  useEffect(() => {
-    if (!running) return
-    const timer = window.setInterval(() => { first(); second?.() }, 2500)
-    return () => window.clearInterval(timer)
-  }, [running, first, second])
+  const tick = useCallback(() => {
+    first()
+    second?.()
+  }, [first, second])
+  useVisibilityPolling(running, tick, 2500)
 }

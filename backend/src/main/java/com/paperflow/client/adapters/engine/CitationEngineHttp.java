@@ -14,17 +14,30 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.*;
 
-final class CitationEngineHttp {
+final class CitationEngineHttp implements AutoCloseable {
+    enum Op {
+        SUBMIT(Duration.ofSeconds(15)),
+        POLL(Duration.ofSeconds(15)),
+        DOWNLOAD(Duration.ofSeconds(30));
+
+        final Duration limit;
+        Op(Duration limit) { this.limit = limit; }
+    }
+
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(2);
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(HEALTH_TIMEOUT).build();
+    private static final long HEALTH_CACHE_NANOS = Duration.ofSeconds(3).toNanos();
+
+    private final ExecutorService ioPool = CitationEnginePools.ioExecutor();
+    private final ScheduledExecutorService scheduler = CitationEnginePools.pollScheduler();
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).executor(ioPool).build();
     private final String baseUrl;
     private final Duration timeout;
     private final Duration interval;
     private final ObjectMapper json;
+    private volatile HealthCache healthCache;
 
     CitationEngineHttp(URI url, Duration timeout, Duration interval, ObjectMapper json) {
         this.baseUrl = url.toString().replaceFirst("/+$", "");
@@ -34,8 +47,16 @@ final class CitationEngineHttp {
     }
 
     boolean healthy(String path) {
+        var cached = healthCache;
+        if (cached != null && cached.path().equals(path) && System.nanoTime() < cached.expiresAt()) return cached.ok();
+        boolean ok = probeHealth(path);
+        healthCache = new HealthCache(path, ok, System.nanoTime() + HEALTH_CACHE_NANOS);
+        return ok;
+    }
+
+    private boolean probeHealth(String path) {
         try {
-            return exchange("GET", path, null, HEALTH_TIMEOUT, 200).path("status").asText().equals("ok");
+            return exchange("GET", path, null, HEALTH_TIMEOUT, false, 200).path("status").asText().equals("ok");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
@@ -44,9 +65,8 @@ final class CitationEngineHttp {
         }
     }
 
-    Run run(CancellationSignal cancelled) {
-        return new Run(System.nanoTime() + timeout.toNanos(), cancelled);
-    }
+    void invalidateHealth() { healthCache = null; }
+    Run run(CancellationSignal cancelled) { return new Run(System.nanoTime() + timeout.toNanos(), cancelled); }
 
     String runPath(String root, JsonNode reply, String field) {
         var id = reply.path(field).asText("");
@@ -56,20 +76,27 @@ final class CitationEngineHttp {
         return root + "/" + URLEncoder.encode(id, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
-    void cancel(String path) {
-        boolean interrupted = Thread.interrupted();
-        try {
-            exchange("DELETE", path, null, HEALTH_TIMEOUT, 200, 204);
-        } catch (InterruptedException error) {
-            interrupted = true;
-        } catch (EngineFailure ignored) {
-            // The local task is already cancelled.
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt();
-        }
+    String withQuery(String path, String name, String value) {
+        if (value == null || value.isBlank()) return path;
+        return path + (path.contains("?") ? "&" : "?") + name + "="
+                + URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
-    private JsonNode exchange(String method, String path, Object body, Duration limit, int... accepted)
+    void cancel(String path) {
+        boolean interrupted = Thread.interrupted();
+        try { exchange("DELETE", path, null, HEALTH_TIMEOUT, false, 200, 204); }
+        catch (InterruptedException error) { interrupted = true; }
+        catch (EngineFailure ignored) {}
+        finally { if (interrupted) Thread.currentThread().interrupt(); }
+    }
+
+    @Override
+    public void close() {
+        scheduler.shutdownNow();
+        ioPool.shutdownNow();
+    }
+
+    private JsonNode exchange(String method, String path, Object body, Duration limit, boolean trackHealth, int... accepted)
             throws InterruptedException {
         try {
             var request = HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(limit)
@@ -83,9 +110,14 @@ final class CitationEngineHttp {
                     return response.body().isBlank() ? json.createObjectNode() : json.readTree(response.body());
                 }
             }
+            if (trackHealth) invalidateHealth();
             throw new EngineFailure("CITATION_ENGINE_FAILED", "引擎请求失败（HTTP " + response.statusCode() + "）");
         } catch (IOException | IllegalArgumentException error) {
+            if (trackHealth) invalidateHealth();
             throw new EngineFailure("CITATION_ENGINE_FAILED", "无法读取引擎响应");
+        } catch (EngineFailure failure) {
+            if (trackHealth) invalidateHealth();
+            throw failure;
         }
     }
 
@@ -105,9 +137,8 @@ final class CitationEngineHttp {
         }
     }
 
-    private EngineFailure timedOut() {
-        return new EngineFailure("CITATION_ENGINE_TIMEOUT", "引擎运行超时");
-    }
+    private EngineFailure timedOut() { return new EngineFailure("CITATION_ENGINE_TIMEOUT", "引擎运行超时"); }
+    private record HealthCache(String path, boolean ok, long expiresAt) {}
 
     final class Run {
         private final long deadline;
@@ -118,19 +149,32 @@ final class CitationEngineHttp {
             this.cancelled = cancelled;
         }
 
-        JsonNode exchange(String method, String path, Object body, int status) throws InterruptedException {
+        JsonNode exchange(Op op, String method, String path, Object body, int status) throws InterruptedException {
             cancelled.check();
-            return CitationEngineHttp.this.exchange(method, path, body, Duration.ofNanos(remaining()), status);
+            long limit = Math.min(op.limit.toNanos(), remaining());
+            var reply = CitationEngineHttp.this.exchange(method, path, body, Duration.ofNanos(limit), true, status);
+            cancelled.check();
+            return reply;
         }
 
-        void pause() throws InterruptedException {
-            long pauseUntil = System.nanoTime() + Math.min(interval.toNanos(), remaining());
-            long nanos;
-            while ((nanos = pauseUntil - System.nanoTime()) > 0) {
-                cancelled.check();
-                TimeUnit.NANOSECONDS.sleep(Math.min(nanos, TimeUnit.MILLISECONDS.toNanos(100)));
-            }
+        void awaitNextPoll() throws InterruptedException {
             cancelled.check();
+            long delay = Math.min(interval.toNanos(), remaining());
+            var signal = new CompletableFuture<Void>();
+            var scheduled = scheduler.schedule(() -> signal.complete(null), delay, TimeUnit.NANOSECONDS);
+            try {
+                while (!signal.isDone()) {
+                    cancelled.check();
+                    try { signal.get(100, TimeUnit.MILLISECONDS); }
+                    catch (TimeoutException ignored) {}
+                }
+                cancelled.check();
+            } catch (InterruptedException error) {
+                scheduled.cancel(false);
+                throw error;
+            } catch (ExecutionException ignored) {
+                cancelled.check();
+            }
         }
 
         private long remaining() {

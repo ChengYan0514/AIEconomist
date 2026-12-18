@@ -3,11 +3,13 @@ package com.paperflow.client.adapters.persistence;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.client.citation.CitationTaskStore;
 import com.paperflow.client.citation.model.CitationProgressEvent;
+import com.paperflow.client.citation.model.CitationStyle;
 import com.paperflow.client.citation.model.CitationTask;
 import com.paperflow.client.citation.model.CitationTaskStatus;
 import com.paperflow.client.citation.model.CitationUpdate;
 import com.paperflow.client.model.ClientConflict;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
@@ -22,12 +24,21 @@ public final class JdbcCitationTaskStore implements CitationTaskStore {
     private static final String TABLE = "v2_client_citation_task";
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private final TransactionTemplate readTx;
     private final CitationTaskRows rows;
 
     public JdbcCitationTaskStore(JdbcTemplate jdbc, TransactionTemplate tx, ObjectMapper json) {
         this.jdbc = jdbc;
         this.tx = tx;
+        this.readTx = readOnlyRepeatableRead(tx);
         this.rows = new CitationTaskRows(json);
+    }
+
+    private static TransactionTemplate readOnlyRepeatableRead(TransactionTemplate base) {
+        var template = new TransactionTemplate(base.getTransactionManager());
+        template.setReadOnly(true);
+        template.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return template;
     }
 
     @Override
@@ -66,6 +77,33 @@ public final class JdbcCitationTaskStore implements CitationTaskStore {
                 FROM v2_client_citation_task
                 """ + filter + " ORDER BY created_at DESC, task_id DESC LIMIT ? OFFSET ?", rows::summary, params);
         return new Page(items, page, size, total);
+    }
+
+    @Override
+    public CitationTask.Detail readDetail(UUID id, String username) {
+        return readTx.execute(ignored -> {
+            var task = readTask(id, username);
+            return task == null ? null : new CitationTask.Detail(task, events(id));
+        });
+    }
+
+    @Override
+    public CitationTask readTask(UUID id, String username) {
+        var matches = jdbc.query("SELECT * FROM " + TABLE + " WHERE task_id = ? AND username = ?",
+                rows::task, id, username);
+        return matches.isEmpty() ? null : matches.get(0);
+    }
+
+    @Override
+    public ExportSnapshot readExportSnapshot(UUID id, String username) {
+        var matches = jdbc.query("""
+                SELECT title, status, citation_style, annotated_text, bibliography
+                FROM v2_client_citation_task WHERE task_id = ? AND username = ?
+                """, (rs, row) -> new ExportSnapshot(rs.getString("title"),
+                CitationTaskStatus.valueOf(rs.getString("status")),
+                CitationStyle.parse(rs.getString("citation_style")),
+                rs.getString("annotated_text"), rs.getString("bibliography")), id, username);
+        return matches.isEmpty() ? null : matches.get(0);
     }
 
     @Override

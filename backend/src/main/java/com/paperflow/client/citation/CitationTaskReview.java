@@ -42,7 +42,17 @@ final class CitationTaskReview {
         var output = override == null || override == task.style()
                 ? new CitationFormatter.Output(task.annotatedText(), task.bibliography())
                 : formatter.format(task.originalText(), override, task.result());
-        return format == CitationTaskService.ExportFormat.TXT ? exporter.text(output) : exporter.markdown(task.title(), output);
+        return renderExport(task.title(), format, output);
+    }
+
+    String exportPersisted(CitationTaskStore.ExportSnapshot snapshot, CitationTaskService.ExportFormat format) {
+        requireSucceeded(snapshot.status());
+        return renderExport(snapshot.title(), format,
+                new CitationFormatter.Output(snapshot.annotatedText(), snapshot.bibliography()));
+    }
+
+    private String renderExport(String title, CitationTaskService.ExportFormat format, CitationFormatter.Output output) {
+        return format == CitationTaskService.ExportFormat.TXT ? exporter.text(output) : exporter.markdown(title, output);
     }
 
     private List<String> validated(CitationResult result, String statement, List<String> references) {
@@ -58,7 +68,11 @@ final class CitationTaskReview {
     }
 
     private void requireSucceeded(CitationTask task) {
-        if (task.state().status() != CitationTaskStatus.SUCCEEDED) {
+        requireSucceeded(task.state().status());
+    }
+
+    private void requireSucceeded(CitationTaskStatus status) {
+        if (status != CitationTaskStatus.SUCCEEDED) {
             throw new ClientConflict("CITATION_TASK_NOT_READY", "引文标注任务尚无可用结果");
         }
     }

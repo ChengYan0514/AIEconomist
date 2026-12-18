@@ -1,13 +1,14 @@
 import { ArrowLeft, CheckSquare, ChevronDown, ChevronRight, Download, Radio, RotateCcw, Square } from "lucide-react"
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, lazy, Suspense, useEffect, useState } from "react"
 import { api, dateLabel, errorMessage, paperPath, useQuery } from "../api"
 import { Empty, isUnparsedPaperTitle, Loading, Notice, Pagination, StatusBadge, useTableDensity } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { SectionHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
 import { BatchStatusChip } from "./extraction"
-import { ReviewWorkbenchModal } from "./review-workbench"
 import { paperClaimsPath, type CausalArtifact, type CausalBatchDetail, type CausalRunView, type RunReviewDraft } from "./types"
+
+const ReviewWorkbenchModal = lazy(() => import("./review-workbench").then((m) => ({ default: m.ReviewWorkbenchModal })))
 
 const RUN_STATUS_FILTER = [
   ["", "全部"],
@@ -69,11 +70,33 @@ export function CausalExtractionDetailPage({ batchId }: { batchId: string }) {
   const batch = res.data?.batch
 
   useEffect(() => {
+    let timer: number | null = null
+    const scheduleReload = (immediate: boolean) => {
+      if (immediate) {
+        if (timer !== null) { window.clearTimeout(timer); timer = null }
+        reload()
+        return
+      }
+      if (timer !== null) return
+      timer = window.setTimeout(() => { timer = null; reload() }, 250)
+    }
     const source = new EventSource(`/api/causal/extractions/${encodeURIComponent(batchId)}/events`, { withCredentials: true })
     source.addEventListener("connected", () => setLiveConnected(true))
-    source.addEventListener("run", () => reload())
+    source.addEventListener("run", (raw) => {
+      let immediate = false
+      try {
+        const event = JSON.parse((raw as MessageEvent<string>).data) as { status?: string }
+        immediate = event.status === "SUCCEEDED" || event.status === "FAILED"
+          || event.status === "CANCELLED" || event.status === "PENDING_REVIEW"
+      } catch {}
+      scheduleReload(immediate)
+    })
     source.onerror = () => setLiveConnected(false)
-    return () => { source.close(); setLiveConnected(false) }
+    return () => {
+      if (timer !== null) window.clearTimeout(timer)
+      source.close()
+      setLiveConnected(false)
+    }
   }, [batchId, reload])
 
   async function act(action: "cancel" | "retry") {
@@ -231,12 +254,14 @@ export function CausalExtractionDetailPage({ batchId }: { batchId: string }) {
       </section>
     </>}
     {reviewDrafts && (
-      <ReviewWorkbenchModal
-        drafts={reviewDrafts}
-        isBatch={isBatchReview}
-        onClose={() => setReviewDrafts(null)}
-        onSubmit={submitReviewData}
-      />
+      <Suspense fallback={null}>
+        <ReviewWorkbenchModal
+          drafts={reviewDrafts}
+          isBatch={isBatchReview}
+          onClose={() => setReviewDrafts(null)}
+          onSubmit={submitReviewData}
+        />
+      </Suspense>
     )}
   </>
 }

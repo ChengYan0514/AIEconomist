@@ -5,7 +5,7 @@ info:
   description: |
     AI Economist 客户端科研工作台 HTTP 契约，与管理端共用会话与 CSRF 机制（详见 docs/openapi.yaml）。
     所有 /api/client/** 接口要求已登录的平台用户会话且持有 CLIENT_ACCESS 权限。
-    写请求（POST、PATCH、DELETE）须先调用 GET /api/csrf 并在对应请求头中附带 CSRF token。
+    写请求（POST、PATCH、DELETE）须先调用 GET /api/csrf 并在对应请求头中附带 CSRF token；CSRF 校验失败在业务执行前返回 403 CSRF_INVALID，权限不足返回 403 ACCESS_DENIED。
     任务数据严格按当前登录平台用户隔离，访问他人或不存在的任务统一返回 404 CITATION_TASK_NOT_FOUND。
     错误响应统一采用管理端 Error 结构 {code, message}。
 servers:

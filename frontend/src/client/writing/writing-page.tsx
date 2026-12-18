@@ -11,7 +11,8 @@ import {
   SendHorizontal,
   Sparkles,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { Notice } from "../../components/shared"
 import { Button } from "../../components/ui/button"
 import { navigate } from "../../router"
 import { clientCitationPath, WRITING_HANDOFF_KEY, type ClientModule, type WritingDraftHandoff } from "../types"
@@ -25,7 +26,15 @@ interface ManuscriptSection {
 
 type CopilotMode = "outline" | "expand" | "review" | "polish"
 
-const STORAGE_KEY = "aie.client.writing.draft.v1"
+const STORAGE_PREFIX = "aie.client.writing.draft.v2:"
+
+function draftStorageKey(username?: string) {
+  return STORAGE_PREFIX + (username?.trim() || "anonymous")
+}
+
+function handoffStorageKey(username?: string) {
+  return WRITING_HANDOFF_KEY + ":" + (username?.trim() || "anonymous")
+}
 
 const INITIAL_SECTIONS: ManuscriptSection[] = [
   {
@@ -109,9 +118,9 @@ const COPILOT_MODES: { id: CopilotMode; label: string; plan: string[]; previewTi
   },
 ]
 
-function loadSavedState(): { docTitle: string; sections: ManuscriptSection[] } {
+function loadSavedState(username?: string): { docTitle: string; sections: ManuscriptSection[] } {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
+    const raw = window.localStorage.getItem(draftStorageKey(username))
     if (raw) {
       const parsed = JSON.parse(raw) as { docTitle?: string; sections?: ManuscriptSection[] }
       if (parsed.docTitle && Array.isArray(parsed.sections) && parsed.sections.length) {
@@ -122,19 +131,57 @@ function loadSavedState(): { docTitle: string; sections: ManuscriptSection[] } {
   return { docTitle: "最低工资、融资约束与货币政策的企业投资传导", sections: INITIAL_SECTIONS }
 }
 
-export function WritingPage({ moduleInfo }: { moduleInfo?: ClientModule }) {
+export function WritingPage({ moduleInfo, username }: { moduleInfo?: ClientModule; username?: string }) {
   const [outlineCollapsed, setOutlineCollapsed] = useState(false)
-  const [docTitle, setDocTitle] = useState(() => loadSavedState().docTitle)
-  const [sections, setSections] = useState<ManuscriptSection[]>(() => loadSavedState().sections)
+  const [docTitle, setDocTitle] = useState(() => loadSavedState(username).docTitle)
+  const [sections, setSections] = useState<ManuscriptSection[]>(() => loadSavedState(username).sections)
   const [activeId, setActiveId] = useState<string>("intro")
   const [copilotMode, setCopilotMode] = useState<CopilotMode>("expand")
   const [instruction, setInstruction] = useState("")
+  const [storageWarning, setStorageWarning] = useState("")
+  const pendingRef = useRef<{ docTitle: string; sections: ManuscriptSection[] }>({ docTitle, sections })
+  const dirtyRef = useRef(false)
+  pendingRef.current = { docTitle, sections }
 
   useEffect(() => {
+    const loaded = loadSavedState(username)
+    setDocTitle(loaded.docTitle)
+    setSections(loaded.sections)
+    setStorageWarning("")
+    dirtyRef.current = false
+  }, [username])
+
+  const flushDraft = useCallback(() => {
+    if (!dirtyRef.current) return
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ docTitle, sections }))
-    } catch {}
-  }, [docTitle, sections])
+      window.localStorage.setItem(draftStorageKey(username), JSON.stringify(pendingRef.current))
+      dirtyRef.current = false
+      setStorageWarning("")
+    } catch {
+      setStorageWarning("浏览器本地存储空间不足，草稿未能自动保存，请及时复制或送入引文标注。")
+    }
+  }, [username])
+
+  useEffect(() => {
+    dirtyRef.current = true
+    const timer = window.setTimeout(flushDraft, 400)
+    return () => window.clearTimeout(timer)
+  }, [docTitle, sections, flushDraft])
+
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flushDraft()
+    }
+    window.addEventListener("pagehide", flushDraft)
+    window.addEventListener("beforeunload", flushDraft)
+    document.addEventListener("visibilitychange", onHidden)
+    return () => {
+      flushDraft()
+      window.removeEventListener("pagehide", flushDraft)
+      window.removeEventListener("beforeunload", flushDraft)
+      document.removeEventListener("visibilitychange", onHidden)
+    }
+  }, [flushDraft])
 
   const activeSection = sections.find((s) => s.id === activeId) ?? sections[0]
   const activeCopilot = COPILOT_MODES.find((m) => m.id === copilotMode) ?? COPILOT_MODES[0]
@@ -148,12 +195,18 @@ export function WritingPage({ moduleInfo }: { moduleInfo?: ClientModule }) {
   function sendToCitations() {
     const text = activeSection.body.trim()
     if (!text) return
+    flushDraft()
     const payload: WritingDraftHandoff = {
       title: `${docTitle.slice(0, 36)} · ${activeSection.title}`,
       text,
       createdAt: Date.now(),
     }
-    try { window.localStorage.setItem(WRITING_HANDOFF_KEY, JSON.stringify(payload)) } catch {}
+    try {
+      window.localStorage.setItem(handoffStorageKey(username), JSON.stringify(payload))
+    } catch {
+      setStorageWarning("浏览器本地存储空间不足，无法暂存草稿交接数据。")
+      return
+    }
     navigate(clientCitationPath())
   }
 
@@ -207,6 +260,7 @@ export function WritingPage({ moduleInfo }: { moduleInfo?: ClientModule }) {
 
       <div className="writing-paper-scroll">
         <div className="writing-paper">
+          {storageWarning && <div className="mb-3"><Notice error>{storageWarning}</Notice></div>}
           <label className="block">
             <span className="sr-only">论文标题</span>
             <input className="writing-doc-title" value={docTitle} onChange={(e) => setDocTitle(e.target.value)}

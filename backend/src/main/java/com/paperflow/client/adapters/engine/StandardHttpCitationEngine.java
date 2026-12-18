@@ -38,13 +38,18 @@ public final class StandardHttpCitationEngine implements CitationEngine {
     }
 
     @Override
+    public void close() {
+        http.close();
+    }
+
+    @Override
     public CitationResult execute(EngineRequest request, ProgressSink sink, CancellationSignal cancelled)
             throws InterruptedException {
         var run = http.run(cancelled);
         var body = json.createObjectNode().put("runId", request.runId().toString())
                 .put("text", request.text()).put("citationStyle", request.citationStyle().id());
         body.set("retrievalPolicy", json.valueToTree(request.retrievalPolicy()));
-        var submitted = run.exchange("POST", RUNS, body, 202);
+        var submitted = run.exchange(CitationEngineHttp.Op.SUBMIT, "POST", RUNS, body, 202);
         var path = http.runPath(RUNS, submitted, "engineRunId");
         try {
             sink.runStarted(submitted.path("engineRunId").asText());
@@ -61,14 +66,20 @@ public final class StandardHttpCitationEngine implements CitationEngine {
     private CitationResult poll(CitationEngineHttp.Run run, String path, ProgressSink sink, CancellationSignal cancelled)
             throws InterruptedException {
         int delivered = 0;
+        String cursor = null;
         CitationUpdate last = null;
         while (true) {
-            var reply = run.exchange("GET", path, null, 200);
+            var pollPath = cursor == null ? path : http.withQuery(path, "after", cursor);
+            var reply = run.exchange(CitationEngineHttp.Op.POLL, "GET", pollPath, null, 200);
             var events = reply.path("events");
-            for (; delivered < events.size(); delivered++) {
-                var update = update(events.get(delivered));
+            int start = cursor == null ? delivered : 0;
+            for (int index = start; index < events.size(); index++) {
+                var update = update(events.get(index));
                 if (update != null) sink.update(update);
             }
+            if (cursor == null) delivered = Math.max(delivered, events.size());
+            String nextCursor = reply.path("nextCursor").asText("");
+            if (!nextCursor.isBlank()) cursor = nextCursor;
             var status = reply.path("status").asText();
             if (events.isEmpty() && status.equals("RUNNING")) {
                 var update = update(reply);
@@ -77,9 +88,11 @@ public final class StandardHttpCitationEngine implements CitationEngine {
             }
             cancelled.check();
             switch (status) {
-                case "SUCCEEDED": return result(reply.path("result"));
+                case "SUCCEEDED":
+                    cancelled.check();
+                    return result(reply.path("result"));
                 case "FAILED", "CANCELLED": throw engineFailed(reply);
-                case "QUEUED", "RUNNING": run.pause(); break;
+                case "QUEUED", "RUNNING": run.awaitNextPoll(); break;
                 default: throw new EngineFailure("CITATION_ENGINE_FAILED", "引擎返回了无效的任务状态");
             }
         }

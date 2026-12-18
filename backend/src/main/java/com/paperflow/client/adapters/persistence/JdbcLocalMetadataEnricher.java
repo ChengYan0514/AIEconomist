@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.SqlTypeValue;
 
 import java.sql.Array;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -21,13 +22,13 @@ public final class JdbcLocalMetadataEnricher implements LocalMetadataEnricher {
     private static final String DOI_SQL = "nullif(regexp_replace(lower(btrim(%s.doi)), "
             + "'^(https?://(dx\\.)?doi\\.org/|doi:)[[:space:]]*', ''), '')";
     private final JdbcTemplate jdbc;
-    private final String workSql;
-    private final String paperSql;
+    private final String workSelect;
+    private final String paperSelect;
 
     public JdbcLocalMetadataEnricher(JdbcTemplate jdbc, String schema) {
         this.jdbc = jdbc;
-        workSql = workSql(schema);
-        paperSql = paperSql(schema);
+        workSelect = workSelect(schema);
+        paperSelect = paperSelect(schema);
     }
 
     @Override
@@ -41,13 +42,13 @@ public final class JdbcLocalMetadataEnricher implements LocalMetadataEnricher {
             }
         }
         if (ids.isEmpty() && dois.isEmpty()) return result;
-        var works = query(workSql, ids, dois);
+        var works = queryWorks(ids, dois);
         ids.addAll(works.byWork.keySet());
         dois.addAll(works.byDoi.keySet());
-        var papers = query(paperSql, ids, dois);
+        var papers = queryPapers(ids, dois);
         var linkedWorkIds = new LinkedHashSet<>(papers.byWork.keySet());
         linkedWorkIds.removeAll(ids);
-        if (!linkedWorkIds.isEmpty()) works.include(query(workSql, linkedWorkIds, Set.of()));
+        if (!linkedWorkIds.isEmpty()) works.include(queryWorks(linkedWorkIds, Set.of()));
         var enriched = new LinkedHashMap<String, List<CitationReference>>();
         result.referencesByStatement().forEach((id, references) -> enriched.put(id,
                 references.stream().map(reference -> merge(reference, works, papers)).toList()));
@@ -65,25 +66,48 @@ public final class JdbcLocalMetadataEnricher implements LocalMetadataEnricher {
         return paper == null ? ref : paper.enrich(ref, null);
     }
 
-    private MetadataIndex query(String sql, Set<String> ids, Set<String> dois) {
+    private MetadataIndex queryWorks(Set<String> ids, Set<String> dois) {
+        return queryBranches(workSelect, "w.work_id = ANY(?::text[])",
+                DOI_SQL.formatted("w") + " = ANY(?::text[])", "ORDER BY work_id", ids, dois);
+    }
+
+    private MetadataIndex queryPapers(Set<String> ids, Set<String> dois) {
+        return queryBranches(paperSelect, "p.matched_work_id = ANY(?::text[])",
+                DOI_SQL.formatted("p") + " = ANY(?::text[])", "ORDER BY is_archived, paper_id", ids, dois);
+    }
+
+    private MetadataIndex queryBranches(String select, String idWhere, String doiWhere, String orderBy,
+                                        Set<String> ids, Set<String> dois) {
         var index = new MetadataIndex();
+        if (ids.isEmpty() && dois.isEmpty()) return index;
+        var branches = new ArrayList<String>(2);
+        var args = new ArrayList<Object>(2);
+        if (!ids.isEmpty()) {
+            branches.add("(" + select + " WHERE " + idWhere + ")");
+            args.add(array(ids));
+        }
+        if (!dois.isEmpty()) {
+            branches.add("(" + select + " WHERE " + doiWhere + ")");
+            args.add(array(dois));
+        }
+        String sql = "SELECT * FROM (" + String.join(" UNION ", branches) + ") matched " + orderBy;
         jdbc.query(sql, rs -> {
             var row = new LocalCitationMetadata(rs.getString("work_id"), rs.getString("paper_id"), rs.getString("doi"),
                     rs.getString("title"), authors(rs.getArray("authors")), rs.getObject("publication_year", Integer.class),
                     rs.getString("venue"), rs.getString("source_id"), rs.getString("url"));
             if (row.workId() != null) index.byWork.putIfAbsent(row.workId(), row);
             if (row.doi() != null) index.byDoi.putIfAbsent(row.doi(), row);
-        }, array(ids), array(dois));
+        }, args.toArray());
         return index;
     }
 
-    private String workSql(String schema) {
+    private String workSelect(String schema) {
         return """
-                SELECT w.work_id, null AS paper_id, %1$s AS doi, w.title, w.publication_year,
+                SELECT w.work_id, null::text AS paper_id, %1$s AS doi, w.title, w.publication_year,
                        array(SELECT btrim(a.author_name) FROM work_author a
                              WHERE a.work_id = w.work_id AND nullif(btrim(a.author_name), '') IS NOT NULL
                              ORDER BY (to_jsonb(a)->>'author_position')::int NULLS LAST, a.author_id) AS authors,
-                       source.source_id, source.venue, null AS url
+                       source.source_id, source.venue, null::text AS url, false AS is_archived
                 FROM work w
                 LEFT JOIN LATERAL (
                     SELECT ws.source_id, nullif(btrim(s.display_name), '') AS venue
@@ -91,18 +115,15 @@ public final class JdbcLocalMetadataEnricher implements LocalMetadataEnricher {
                     WHERE ws.work_id = w.work_id
                     ORDER BY venue NULLS LAST, ws.source_id LIMIT 1
                 ) source ON true
-                WHERE w.work_id = ANY(?::text[]) OR %1$s = ANY(?::text[])
-                ORDER BY w.work_id
                 """.formatted(DOI_SQL.formatted("w"), schema);
     }
 
-    private String paperSql(String schema) {
+    private String paperSelect(String schema) {
         return """
                 SELECT p.matched_work_id AS work_id, p.paper_id, %1$s AS doi, p.title, p.publication_year,
-                       string_to_array(p.authors, ';') AS authors, p.source_id, s.display_name AS venue, p.landing_url AS url
+                       string_to_array(p.authors, ';') AS authors, p.source_id, s.display_name AS venue,
+                       p.landing_url AS url, (p.archived_at IS NOT NULL) AS is_archived
                 FROM v2_paper p LEFT JOIN %2$s.sources s ON s.id = p.source_id
-                WHERE p.matched_work_id = ANY(?::text[]) OR %1$s = ANY(?::text[])
-                ORDER BY (p.archived_at IS NOT NULL), p.paper_id
                 """.formatted(DOI_SQL.formatted("p"), schema);
     }
 

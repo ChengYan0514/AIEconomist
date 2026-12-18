@@ -94,6 +94,7 @@ export function StwAutocomplete({
   const wrapRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const skipNextFetchRef = useRef(false)
+  const requestVersionRef = useRef(0)
   const [options, setOptions] = useState<CausalNodeSearchHit[]>([])
   const [loading, setLoading] = useState(false)
   const [fetchedQuery, setFetchedQuery] = useState("")
@@ -121,25 +122,33 @@ export function StwAutocomplete({
       skipNextFetchRef.current = false
       return
     }
-    let active = true
+    const version = ++requestVersionRef.current
+    const controller = new AbortController()
     setLoading(true)
     const timer = window.setTimeout(() => {
-      api<CausalNodeSearchHit[]>("/causal/search/variables?q=" + encodeURIComponent(q) + "&limit=12")
+      api<CausalNodeSearchHit[]>("/causal/search/variables?q=" + encodeURIComponent(q) + "&limit=12", {
+        signal: controller.signal,
+      })
         .then((hits) => {
-          if (!active) return
+          if (version !== requestVersionRef.current || controller.signal.aborted) return
           setOptions(hits)
           setFetchedQuery(q)
           setActiveIndex(-1)
         })
         .catch(() => {
-          if (!active) return
+          if (version !== requestVersionRef.current || controller.signal.aborted) return
           setOptions([])
           setFetchedQuery(q)
           setActiveIndex(-1)
         })
-        .finally(() => { if (active) setLoading(false) })
+        .finally(() => {
+          if (version === requestVersionRef.current && !controller.signal.aborted) setLoading(false)
+        })
     }, 180)
-    return () => { active = false; window.clearTimeout(timer) }
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
   }, [value])
 
   function pick(variable: string) {
@@ -487,9 +496,24 @@ export function CausalForceGraph({
   const isDark = theme === "dark"
   const boxRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef<any>(null)
+  const measureCacheRef = useRef<Map<string, number>>(new Map())
+  const dprRef = useRef<number>(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1)
   const [width, setWidth] = useState(880)
   const [Graph, setGraph] = useState<ForceGraphComponent>()
   const [legendOpen, setLegendOpen] = useState(true)
+
+  useEffect(() => {
+    measureCacheRef.current.clear()
+  }, [theme])
+
+  useEffect(() => {
+    const fonts = document.fonts
+    if (!fonts) return
+    const clear = () => measureCacheRef.current.clear()
+    fonts.ready?.then(clear).catch(() => {})
+    fonts.addEventListener?.("loadingdone", clear)
+    return () => { fonts.removeEventListener?.("loadingdone", clear) }
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -501,12 +525,19 @@ export function CausalForceGraph({
 
   useEffect(() => {
     if (!boxRef.current) return
+    let rafId = 0
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0]
-      if (entry) setWidth(Math.max(300, Math.floor(entry.contentRect.width)))
+      if (!entry) return
+      const next = Math.max(300, Math.floor(entry.contentRect.width))
+      if (rafId) window.cancelAnimationFrame(rafId)
+      rafId = window.requestAnimationFrame(() => setWidth(next))
     })
     observer.observe(boxRef.current)
-    return () => observer.disconnect()
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+      observer.disconnect()
+    }
   }, [])
 
   useEffect(() => {
@@ -553,7 +584,12 @@ export function CausalForceGraph({
       nodeCanvasObject={(node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
         const radius = node.val * 1.12
         const active = node.id === highlightNode
-        const fontSize = Math.max(9, Math.min(13.5, 11.5 / Math.max(globalScale, 0.9)))
+        const dpr = window.devicePixelRatio || 1
+        if (dpr !== dprRef.current) {
+          dprRef.current = dpr
+          measureCacheRef.current.clear()
+        }
+        const fontSize = Math.round(Math.max(9, Math.min(13.5, 11.5 / Math.max(globalScale, 0.9))) * 2) / 2
         const text = shortLabel(node.label, Math.max(12, Math.floor(24 / Math.max(globalScale, 0.9))))
         ctx.beginPath()
         ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI)
@@ -564,10 +600,17 @@ export function CausalForceGraph({
           ctx.strokeStyle = nodeRing
           ctx.stroke()
         }
-        ctx.font = `600 ${fontSize}px Inter, "Noto Sans SC", "PingFang SC", sans-serif`
+        const font = `600 ${fontSize}px Inter, "Noto Sans SC", "PingFang SC", sans-serif`
+        ctx.font = font
         ctx.textAlign = "center"
         ctx.textBaseline = "middle"
-        const tw = ctx.measureText(text).width
+        const cacheKey = `${font}|${text}`
+        let tw = measureCacheRef.current.get(cacheKey)
+        if (tw === undefined) {
+          if (measureCacheRef.current.size >= 1024) measureCacheRef.current.clear()
+          tw = ctx.measureText(text).width
+          measureCacheRef.current.set(cacheKey, tw)
+        }
         const ly = node.y - radius - fontSize * 0.95
         const rx = node.x - tw / 2 - 5
         const ry = ly - fontSize / 2 - 2.5

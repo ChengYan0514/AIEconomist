@@ -59,7 +59,9 @@ public final class CitationTaskService {
     }
 
     public CitationTask.Detail detail(String user, UUID id) {
-        return store.locked(id, user, task -> new CitationTask.Detail(owned(task), store.events(id)));
+        var detail = store.readDetail(id, user);
+        if (detail == null) throw CitationTaskLifecycle.notFound();
+        return detail;
     }
 
     public CitationTask.Detail cancel(String user, UUID id) {
@@ -77,8 +79,14 @@ public final class CitationTaskService {
     }
 
     public String export(String user, UUID id, ExportFormat format, CitationStyle override) {
-        var task = store.locked(id, user, CitationTaskService::owned);
-        return review.export(task, format, override);
+        if (format != ExportFormat.BIBTEX) {
+            var snapshot = store.readExportSnapshot(id, user);
+            if (snapshot == null) throw CitationTaskLifecycle.notFound();
+            if ((override == null || override == snapshot.style()) && snapshot.annotatedText() != null) {
+                return review.exportPersisted(snapshot, format);
+            }
+        }
+        return review.export(owned(store.readTask(id, user)), format, override);
     }
 
     public void delete(String user, UUID id) {

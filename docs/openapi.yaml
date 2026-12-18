@@ -5,7 +5,7 @@ info:
   description: |
     写请求需要 CSRF。先在同一会话中请求 GET /csrf，再将 token 送入 headerName 指定的请求头。
     此规则也适用于登录。保存登录响应更新的 PAPERFLOW_SESSION Cookie。
-    受保护的请求在会话无效时可返回 401 AUTH_REQUIRED，CSRF 校验失败时返回 403 ACCESS_DENIED。
+    受保护的请求在会话无效时可返回 401 AUTH_REQUIRED；CSRF 校验失败时在业务执行前返回 403 CSRF_INVALID。
     业务请求按当前账号的权限授权，权限不足返回 403 ACCESS_DENIED。
     临时密码会话只允许获取 CSRF、检查会话、改密和退出，其他业务请求返回 403 PASSWORD_CHANGE_REQUIRED。
     应用错误使用统一的 Error 响应结构。异步执行结果另见任务项。

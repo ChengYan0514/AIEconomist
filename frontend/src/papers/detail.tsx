@@ -1,8 +1,7 @@
 import { Archive, ArrowLeft, BookOpen, ClipboardList, Database, Download, ExternalLink, FileText, ListTree, Network, Pencil, RotateCcw, ScanText, Sparkles, UploadCloud } from "lucide-react"
-import { useState } from "react"
+import { lazy, Suspense, useState } from "react"
 import { api, dateLabel, errorMessage, jobPath, paperPath, params, useQuery } from "../api"
 import { paperClaimsPath, type CausalPaperSummary, type PaperCausalStatusInfo, type RunReviewDraft } from "../causal/types"
-import { ReviewWorkbenchModal } from "../causal/review-workbench"
 import { Chip, CopyButton, Empty, isUnparsedPaperTitle, JobChip, Loading, Modal, Notice, Pagination, StatusBadge, jobKinds, useTableDensity } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { PageHeader } from "../components/workspace"
@@ -12,6 +11,8 @@ import type { Job, JobKind, Page, Paper, PaperBlock, PaperJobRecord } from "../t
 import { MetadataForm, ReplaceOriginal } from "./forms"
 import { PaperVectorPanel } from "./vector"
 import { OriginalPreview } from "./original-preview"
+
+const ReviewWorkbenchModal = lazy(() => import("../causal/review-workbench").then((m) => ({ default: m.ReviewWorkbenchModal })))
 
 export function PaperDetail({ id }: { id: string }) {
   const { can, canJob } = usePermissions()
@@ -307,20 +308,22 @@ function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: bool
     )}
 
     {reviewDraft && cInfo?.activeRunId && (
-      <ReviewWorkbenchModal
-        drafts={[reviewDraft]}
-        onClose={() => setReviewDraft(null)}
-        onSubmit={async (drafts) => {
-          if (drafts[0]) {
-            await api(`/causal/runs/${encodeURIComponent(cInfo.activeRunId!)}/review`, {
-              method: "POST",
-              body: JSON.stringify({ claims: drafts[0].claims }),
-            })
-            causalStatusRes.reload()
-            summary.reload()
-          }
-        }}
-      />
+      <Suspense fallback={null}>
+        <ReviewWorkbenchModal
+          drafts={[reviewDraft]}
+          onClose={() => setReviewDraft(null)}
+          onSubmit={async (drafts) => {
+            if (drafts[0]) {
+              await api(`/causal/runs/${encodeURIComponent(cInfo.activeRunId!)}/review`, {
+                method: "POST",
+                body: JSON.stringify({ claims: drafts[0].claims }),
+              })
+              causalStatusRes.reload()
+              summary.reload()
+            }
+          }}
+        />
+      </Suspense>
     )}
   </section>
 }

@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react"
+import { createContext, useContext, useMemo } from "react"
 import type { JobKind } from "./types"
 
 export type Permission = "PAPER_READ" | "CONTENT_READ" | "PAPER_CSV_EXPORT" | "PAPER_WRITE"
@@ -34,12 +34,15 @@ export const Permissions = createContext<Permission[]>([])
 
 export function usePermissions() {
   const permissions = useContext(Permissions)
-  const can = (permission: Permission) => permissions.includes(permission)
-  const canJob = (kind: JobKind) => kind !== "PUBLISH" && can("JOB_READ") && can(jobPermissions[kind])
-  return {
-    can,
-    canJob,
-    canProcess: canJob("PARSE") || canJob("MATCH") || canJob("VECTORIZE"),
-    hasAdminAccess: hasAdminPermission(permissions),
-  }
+  return useMemo(() => {
+    const allowed = new Set(permissions)
+    const can = (permission: Permission) => allowed.has(permission)
+    const canJob = (kind: JobKind) => kind !== "PUBLISH" && allowed.has("JOB_READ") && allowed.has(jobPermissions[kind])
+    return {
+      can,
+      canJob,
+      canProcess: canJob("PARSE") || canJob("MATCH") || canJob("VECTORIZE"),
+      hasAdminAccess: hasAdminPermission(permissions),
+    }
+  }, [permissions])
 }

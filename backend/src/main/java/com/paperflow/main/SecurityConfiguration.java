@@ -27,6 +27,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -82,11 +83,9 @@ class SecurityConfiguration {
                         .authenticationEntryPoint((request, response, cause) ->
                                 writeError(response, json, 401, "AUTH_REQUIRED", "请先登录"))
                         .accessDeniedHandler((request, response, cause) -> {
-                            if (cause instanceof WorkspaceAccess.Denied denial) {
-                                writeError(response, json, 403, denial.code(), denial.getMessage());
-                            } else {
-                                writeError(response, json, 403, "ACCESS_DENIED", "请求校验失败，请刷新后重试");
-                            }
+                            if (cause instanceof WorkspaceAccess.Denied denial) writeError(response, json, 403, denial.code(), denial.getMessage());
+                            else if (cause instanceof CsrfException) writeError(response, json, 403, "CSRF_INVALID", "请求安全校验已失效，请刷新后重试");
+                            else writeError(response, json, 403, "ACCESS_DENIED", "请求校验失败，请刷新后重试");
                         }))
                 .build();
     }

@@ -1,35 +1,41 @@
-import { StrictMode, useEffect, useState } from "react"
+import { lazy, StrictMode, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { api, ApiError, useQuery } from "./api"
-import { AuditLog } from "./audit"
-import { CausalExtractionPage } from "./causal/extraction"
-import { CausalExtractionDetailPage } from "./causal/extraction-detail"
-import { CausalFieldsPage } from "./causal/fields"
-import { CausalGraphPage } from "./causal/graph"
-import { CausalPaperClaimsPage } from "./causal/paper-claims"
-import { CausalRelationDetailPage } from "./causal/relation-detail"
-import { CausalVariableDetailPage } from "./causal/variable-detail"
-import { CitationsPage } from "./client/citations/citations-page"
-import { QaPage } from "./client/qa/qa-page"
-import { ClientShell } from "./client/shell"
-import { WritingPage } from "./client/writing/writing-page"
+import { api, ApiError, clearSessionCaches, useQuery } from "./api"
 import { Empty, Loading } from "./components/shared"
 import { Workspace } from "./components/workspace"
-import { Journals } from "./journals"
 import { FirstPassword, Login } from "./login"
-import { Jobs, JobDetail } from "./jobs"
-import { OpenAlex } from "./openalex"
-import { Overview } from "./overview"
-import { Library } from "./papers/library"
-import { PaperDetail } from "./papers/detail"
-import { hasAdminPermission, Permissions, type Session } from "./permissions"
-import { Roles } from "./roles"
+import { hasAdminPermission, Permissions, type Permission, type Session } from "./permissions"
 import { useLinkInterceptor, useLocation } from "./router"
-import { ServiceSettingsPage } from "./service-settings"
-import { SystemStatus } from "./system-status"
-import { ResetPasswordNotice, Users, type IssuedPassword } from "./users"
+import type { IssuedPassword } from "./users"
 import "./styles.css"
 import "./client/client.css"
+
+const AuditLog = lazy(() => import("./audit").then((m) => ({ default: m.AuditLog })))
+const CausalExtractionPage = lazy(() => import("./causal/extraction").then((m) => ({ default: m.CausalExtractionPage })))
+const CausalExtractionDetailPage = lazy(() => import("./causal/extraction-detail").then((m) => ({ default: m.CausalExtractionDetailPage })))
+const CausalFieldsPage = lazy(() => import("./causal/fields").then((m) => ({ default: m.CausalFieldsPage })))
+const CausalGraphPage = lazy(() => import("./causal/graph").then((m) => ({ default: m.CausalGraphPage })))
+const CausalPaperClaimsPage = lazy(() => import("./causal/paper-claims").then((m) => ({ default: m.CausalPaperClaimsPage })))
+const CausalRelationDetailPage = lazy(() => import("./causal/relation-detail").then((m) => ({ default: m.CausalRelationDetailPage })))
+const CausalVariableDetailPage = lazy(() => import("./causal/variable-detail").then((m) => ({ default: m.CausalVariableDetailPage })))
+const ClientShell = lazy(() => import("./client/shell").then((m) => ({ default: m.ClientShell })))
+const CitationsPage = lazy(() => import("./client/citations/citations-page").then((m) => ({ default: m.CitationsPage })))
+const QaPage = lazy(() => import("./client/qa/qa-page").then((m) => ({ default: m.QaPage })))
+const WritingPage = lazy(() => import("./client/writing/writing-page").then((m) => ({ default: m.WritingPage })))
+const Journals = lazy(() => import("./journals").then((m) => ({ default: m.Journals })))
+const Jobs = lazy(() => import("./jobs").then((m) => ({ default: m.Jobs })))
+const JobDetail = lazy(() => import("./jobs").then((m) => ({ default: m.JobDetail })))
+const OpenAlex = lazy(() => import("./openalex").then((m) => ({ default: m.OpenAlex })))
+const Overview = lazy(() => import("./overview").then((m) => ({ default: m.Overview })))
+const Library = lazy(() => import("./papers/library").then((m) => ({ default: m.Library })))
+const PaperDetail = lazy(() => import("./papers/detail").then((m) => ({ default: m.PaperDetail })))
+const Roles = lazy(() => import("./roles").then((m) => ({ default: m.Roles })))
+const ServiceSettingsPage = lazy(() => import("./service-settings").then((m) => ({ default: m.ServiceSettingsPage })))
+const SystemStatus = lazy(() => import("./system-status").then((m) => ({ default: m.SystemStatus })))
+const Users = lazy(() => import("./users").then((m) => ({ default: m.Users })))
+const ResetPasswordNotice = lazy(() => import("./users").then((m) => ({ default: m.ResetPasswordNotice })))
+
+const EMPTY_PERMISSIONS: Permission[] = []
 
 function renderCausalGraphRoute(sub: string | undefined, param: string | undefined, search: string) {
   if (!sub) return <CausalGraphPage />
@@ -48,7 +54,9 @@ function App() {
   const location = useLocation()
   const session = useQuery<Session>("/session")
   const [reset, setReset] = useState<IssuedPassword>()
+  const prevUserRef = useRef<string | null>(null)
   const refresh = session.reload
+
   useEffect(() => {
     window.addEventListener("focus", refresh)
     window.addEventListener("sessionchange", refresh)
@@ -57,11 +65,25 @@ function App() {
       window.removeEventListener("sessionchange", refresh)
     }
   }, [refresh])
-  const resetNotice = reset && <ResetPasswordNotice issued={reset} close={() => setReset(undefined)} />
+
+  const currentUsername = session.data?.username ?? null
+  useEffect(() => {
+    if (prevUserRef.current !== null && prevUserRef.current !== currentUsername) {
+      clearSessionCaches()
+    }
+    prevUserRef.current = currentUsername
+  }, [currentUsername])
+
+  const permKey = session.data?.permissions ? [...session.data.permissions].sort().join(",") : ""
+  const permissions = useMemo<Permission[]>(
+    () => (permKey ? permKey.split(",") as Permission[] : EMPTY_PERMISSIONS),
+    [permKey],
+  )
+
+  const resetNotice = reset && <Suspense fallback={null}><ResetPasswordNotice issued={reset} close={() => setReset(undefined)} /></Suspense>
   const signedOut = session.error instanceof ApiError && session.error.status === 401
-  const sessionPermissions = session.data?.permissions ?? []
-  const hasAdmin = hasAdminPermission(sessionPermissions)
-  const hasClient = sessionPermissions.includes("CLIENT_ACCESS")
+  const hasAdmin = hasAdminPermission(permissions)
+  const hasClient = permissions.includes("CLIENT_ACCESS")
   const rawPath = location.pathname.replace(/\/$/, "") || (session.data && !hasAdmin && hasClient ? "/client/citations" : "/overview")
   const path = session.data && !hasAdmin && hasClient && rawPath === "/overview" ? "/client/citations" : rawPath
   const isClientRoute = path === "/client" || path.startsWith("/client/")
@@ -77,12 +99,12 @@ function App() {
   }
 
   async function logout() {
-    try { await api("/session", { method: "DELETE" }); window.location.assign("/") }
-    catch { window.location.reload() }
+    try { await api("/session", { method: "DELETE" }); clearSessionCaches(); window.location.assign("/") }
+    catch { clearSessionCaches(); window.location.reload() }
   }
   if (session.data.mustChangePassword) return <FirstPassword logout={logout} />
 
-  const permissions = session.data.permissions
+  const accountKey = session.data.username
 
   if (isClientRoute) {
     const [, clientModule, clientParam] = path.slice(1).split("/")
@@ -98,18 +120,20 @@ function App() {
     }
     const activeClientPath = !clientModule ? "/client/citations" : path
     return <><Permissions.Provider value={permissions}>
-      <ClientShell page={activeClientPath} displayName={session.data.displayName} logout={logout}>
-        {({ modules, mode }) => {
-          const modById = new Map(modules.map((m) => [m.id, m]))
-          if (!clientModule || clientModule === "citations") {
-            return <CitationsPage taskId={clientParam ? decodeURIComponent(clientParam) : undefined}
-              moduleInfo={modById.get("citations")} mode={mode} />
-          }
-          if (clientModule === "qa" && !clientParam) return <QaPage moduleInfo={modById.get("qa")} />
-          if (clientModule === "writing" && !clientParam) return <WritingPage moduleInfo={modById.get("writing")} />
-          return <Empty title="找不到此客户端页面"><a href="/client/citations" className="inline-link">返回参考文献自动标注</a></Empty>
-        }}
-      </ClientShell>
+      <Suspense fallback={<div className="boot-screen"><Loading label="正在加载科研工作台…" /></div>}>
+        <ClientShell key={accountKey} page={activeClientPath} displayName={session.data.displayName} logout={logout}>
+          {({ modules, mode }) => {
+            const modById = new Map(modules.map((m) => [m.id, m]))
+            if (!clientModule || clientModule === "citations") {
+              return <CitationsPage taskId={clientParam ? decodeURIComponent(clientParam) : undefined}
+                moduleInfo={modById.get("citations")} mode={mode} username={accountKey} />
+            }
+            if (clientModule === "qa" && !clientParam) return <QaPage moduleInfo={modById.get("qa")} />
+            if (clientModule === "writing" && !clientParam) return <WritingPage moduleInfo={modById.get("writing")} username={accountKey} />
+            return <Empty title="找不到此客户端页面"><a href="/client/citations" className="inline-link">返回参考文献自动标注</a></Empty>
+          }}
+        </ClientShell>
+      </Suspense>
     </Permissions.Provider>{resetNotice}</>
   }
 
@@ -141,7 +165,9 @@ function App() {
     section === "roles" ? <Roles key={path} id={id && id !== "new" ? decodeURIComponent(id) : undefined} editing={id === "new" || action === "edit"} /> :
     section === "audit" && !id ? <AuditLog /> : <Empty title="找不到此页面"><a href="/overview" className="inline-link">返回总览</a></Empty>
   return <><Permissions.Provider value={permissions}>
-    <Workspace page={path} displayName={session.data.displayName} logout={logout}>{page}</Workspace>
+    <Workspace key={accountKey} page={path} displayName={session.data.displayName} logout={logout}>
+      <Suspense fallback={<Loading label="正在加载页面…" />}>{page}</Suspense>
+    </Workspace>
   </Permissions.Provider>{resetNotice}</>
 }
 

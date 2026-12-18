@@ -71,7 +71,10 @@ class ClientWorkspaceHttpTest {
                 .andExpect(jsonPath("$.items[0].sourceId").value("S123"))
                 .andExpect(jsonPath("$.items[0].publishedCount").value(1));
         mvc.perform(get(TASKS).session(user)).andExpect(status().isOk());
-        mvc.perform(get("/api/papers").session(user)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/papers").session(user)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        mvc.perform(post(TASKS).session(user).contentType("application/json").content(input().toString()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
         var restricted = login("papers-only");
         for (var path : List.of(ROOT + "/modules", ROOT + "/journals", TASKS)) {
             mvc.perform(get(path).session(restricted)).andExpect(status().isForbidden());
@@ -138,10 +141,17 @@ class ClientWorkspaceHttpTest {
 
     private void assertExports(String path, MockHttpSession user) throws Exception {
         for (String format : List.of("txt", "md", "bibtex")) {
-            var result = mvc.perform(get(path + "/export").session(user).param("format", format).param("style", "apa"))
+            var override = mvc.perform(get(path + "/export").session(user).param("format", format).param("style", "apa"))
                     .andExpect(status().isOk()).andExpect(header().exists("Content-Disposition")).andReturn();
-            assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+            assertThat(override.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
                     .contains("Local alternative title");
+        }
+        for (String format : List.of("txt", "md")) {
+            var persisted = mvc.perform(get(path + "/export").session(user).param("format", format))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            var explicit = mvc.perform(get(path + "/export").session(user).param("format", format).param("style", "ieee"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(persisted).isEqualTo(explicit).contains("Trade grows [1].");
         }
         mvc.perform(get(path).session(user)).andExpect(jsonPath("$.citationStyle").value("ieee"));
     }

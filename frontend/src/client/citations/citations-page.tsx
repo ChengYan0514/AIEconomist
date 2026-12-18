@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { errorMessage } from "../../api"
+import { errorMessage, useVisibilityPolling } from "../../api"
 import { Empty, Loading, Notice } from "../../components/shared"
 import { Button } from "../../components/ui/button"
 import { navigate } from "../../router"
@@ -42,11 +42,12 @@ interface DraftSeed {
   notice?: string
 }
 
-function consumeWritingHandoff(): WritingDraftHandoff | null {
+function consumeWritingHandoff(username?: string): WritingDraftHandoff | null {
   try {
-    const raw = window.localStorage.getItem(WRITING_HANDOFF_KEY)
+    const key = WRITING_HANDOFF_KEY + ":" + (username?.trim() || "anonymous")
+    const raw = window.localStorage.getItem(key)
     if (!raw) return null
-    window.localStorage.removeItem(WRITING_HANDOFF_KEY)
+    window.localStorage.removeItem(key)
     const parsed = JSON.parse(raw) as Partial<WritingDraftHandoff>
     if (typeof parsed.text === "string" && parsed.text.trim()) {
       return {
@@ -63,10 +64,12 @@ export function CitationsPage({
   taskId,
   moduleInfo,
   mode,
+  username,
 }: {
   taskId?: string
   moduleInfo?: ClientModule
   mode: ClientBackendMode
+  username?: string
 }) {
   const [historyCollapsed, setHistoryCollapsed] = useState(false)
   const [statusFilter, setStatusFilter] = useState<CitationTaskStatus | "">("")
@@ -80,8 +83,11 @@ export function CitationsPage({
   const [savingReview, setSavingReview] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [liveConnected, setLiveConnected] = useState(false)
+  const [fallbackPolling, setFallbackPolling] = useState(false)
+  const historyReqRef = useRef<{ version: number; controller: AbortController | null }>({ version: 0, controller: null })
+  const taskReqRef = useRef<{ version: number; controller: AbortController | null }>({ version: 0, controller: null })
   const [draftSeed, setDraftSeed] = useState<DraftSeed>(() => {
-    const handoff = !taskId ? consumeWritingHandoff() : null
+    const handoff = !taskId ? consumeWritingHandoff(username) : null
     return {
       key: 1,
       title: handoff?.title ?? "",
@@ -95,24 +101,29 @@ export function CitationsPage({
   })
 
   const refreshHistory = useCallback(async () => {
+    historyReqRef.current.controller?.abort()
+    const controller = new AbortController()
+    const version = ++historyReqRef.current.version
+    historyReqRef.current.controller = controller
     setHistoryLoading(true)
     try {
-      const page = await listCitationTasks({ status: statusFilter, page: 0, size: 30 })
-      setHistory(page.items)
+      const page = await listCitationTasks({ status: statusFilter, page: 0, size: 30 }, controller.signal)
+      if (version === historyReqRef.current.version && !controller.signal.aborted) setHistory(page.items)
     } catch {
       // History list remains graceful on transient failure
     } finally {
-      setHistoryLoading(false)
+      if (version === historyReqRef.current.version && !controller.signal.aborted) setHistoryLoading(false)
     }
   }, [statusFilter])
 
   useEffect(() => {
     refreshHistory()
+    return () => { historyReqRef.current.controller?.abort() }
   }, [refreshHistory, mode])
 
   useEffect(() => {
     if (taskId) return
-    const handoff = consumeWritingHandoff()
+    const handoff = consumeWritingHandoff(username)
     if (handoff) {
       setDraftSeed({
         key: Date.now(),
@@ -125,56 +136,67 @@ export function CitationsPage({
         notice: "已从「论文写作智能体」带入当前草稿，你可以直接配置期刊范围与引文样式后开始标注。",
       })
     }
-  }, [taskId])
+  }, [taskId, username])
 
   const loadTask = useCallback(async (id: string, silent = false) => {
+    taskReqRef.current.controller?.abort()
+    const controller = new AbortController()
+    const version = ++taskReqRef.current.version
+    taskReqRef.current.controller = controller
     if (!silent) {
       setTaskLoading(true)
       setTaskError("")
     }
     try {
-      const detail = await getCitationTask(id)
-      setTask(detail)
-      setTaskError("")
+      const detail = await getCitationTask(id, controller.signal)
+      if (version === taskReqRef.current.version && !controller.signal.aborted) {
+        setTask(detail)
+        setTaskError("")
+      }
     } catch (reason) {
+      if (version !== taskReqRef.current.version || controller.signal.aborted) return
       if (!silent) {
         setTask(null)
         setTaskError(errorMessage(reason))
       }
     } finally {
-      if (!silent) setTaskLoading(false)
+      if (!silent && version === taskReqRef.current.version && !controller.signal.aborted) setTaskLoading(false)
     }
   }, [])
 
   useEffect(() => {
     setActionError("")
     if (!taskId) {
+      taskReqRef.current.controller?.abort()
       setTask(null)
       setTaskLoading(false)
       setTaskError("")
       return
     }
     loadTask(taskId)
+    return () => { taskReqRef.current.controller?.abort() }
   }, [taskId, mode, loadTask])
 
-  const fallbackTimerRef = useRef<number | null>(null)
   const isActive = task?.taskId === taskId && (task?.status === "QUEUED" || task?.status === "RUNNING")
+
+  const pollFallback = useCallback(() => {
+    if (!taskId) return
+    loadTask(taskId, true)
+    refreshHistory()
+  }, [taskId, loadTask, refreshHistory])
+
+  useVisibilityPolling(Boolean(taskId && isActive && fallbackPolling), pollFallback, 2500)
 
   useEffect(() => {
     if (!taskId || !isActive) {
       setLiveConnected(false)
+      setFallbackPolling(false)
       return
-    }
-    const stopFallback = () => {
-      if (fallbackTimerRef.current !== null) {
-        window.clearInterval(fallbackTimerRef.current)
-        fallbackTimerRef.current = null
-      }
     }
     const unsubscribe = subscribeCitationEvents(taskId, {
       onConnected: () => {
         setLiveConnected(true)
-        stopFallback()
+        setFallbackPolling(false)
       },
       onProgress: (event) => {
         setTask((prev) => {
@@ -192,24 +214,19 @@ export function CitationsPage({
       },
       onComplete: () => {
         setLiveConnected(false)
-        stopFallback()
+        setFallbackPolling(false)
         loadTask(taskId, true)
         refreshHistory()
       },
       onError: () => {
         setLiveConnected(false)
-        if (fallbackTimerRef.current === null) {
-          fallbackTimerRef.current = window.setInterval(() => {
-            loadTask(taskId, true)
-            refreshHistory()
-          }, 2500)
-        }
+        setFallbackPolling(true)
       },
     })
     return () => {
       unsubscribe()
-      stopFallback()
       setLiveConnected(false)
+      setFallbackPolling(false)
     }
   }, [taskId, isActive, loadTask, refreshHistory])
 

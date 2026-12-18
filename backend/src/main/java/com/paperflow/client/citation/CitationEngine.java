@@ -7,13 +7,16 @@ import com.paperflow.client.citation.model.RetrievalPolicy;
 
 import java.util.UUID;
 
-public interface CitationEngine {
+public interface CitationEngine extends AutoCloseable {
     String providerId();
 
     boolean isHealthy();
 
     CitationResult execute(EngineRequest request, ProgressSink sink, CancellationSignal cancelled)
             throws InterruptedException;
+
+    @Override
+    default void close() {}
 
     record EngineRequest(UUID runId, String text, CitationStyle citationStyle, RetrievalPolicy retrievalPolicy) {}
 

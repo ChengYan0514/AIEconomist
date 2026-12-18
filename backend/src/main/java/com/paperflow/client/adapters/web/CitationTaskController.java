@@ -10,6 +10,7 @@ import com.paperflow.client.citation.CitationTaskStore;
 import com.paperflow.client.citation.model.CitationStyle;
 import com.paperflow.client.citation.model.CitationTaskStatus;
 import com.paperflow.client.model.ClientInvalid;
+import jakarta.annotation.PreDestroy;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -100,5 +101,10 @@ public final class CitationTaskController {
         return ResponseEntity.ok().contentType(new MediaType(MediaType.parseMediaType(mediaType), StandardCharsets.UTF_8))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(filename).build().toString())
                 .body(content);
+    }
+
+    @PreDestroy
+    void close() {
+        sse.close();
     }
 }
