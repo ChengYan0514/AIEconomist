@@ -59,6 +59,15 @@ class RemoteCausalStoreTest {
     }
 
     @Test
+    void unfilteredPageDoesNotRequestTheEntireFactTable() {
+        var facts = mock(CausalFactReader.class);
+        var mapper = mock(PaperMapper.class);
+        var store = new RemoteCausalPaperStore(mapper, facts);
+        store.list("s", new PaperFilter(null, null, null, null, null, false), 0, 20);
+        verify(facts, never()).listPaperClaimCounts();
+    }
+
+    @Test
     void remoteJournalStorePassesClaimSnapshotToMapper() {
         CausalFactReader facts = mock(CausalFactReader.class);
         JournalMapper mapper = mock(JournalMapper.class);

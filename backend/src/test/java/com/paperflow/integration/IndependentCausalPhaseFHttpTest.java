@@ -142,6 +142,9 @@ class IndependentCausalPhaseFHttpTest {
     private void assertUnavailableStatsKeepGraph() throws Exception {
         facts.execute("ALTER TABLE paper_claim_table RENAME TO temporarily_unavailable_claims");
         try {
+            mvc.perform(get("/api/papers/legacy-001/blocks").session(admin))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[0].text").value("Existing published text"));
             mvc.perform(get("/api/papers").session(admin)).andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.code").value("CAUSAL_DB_UNAVAILABLE"));
             mvc.perform(get("/api/journals").session(admin)).andExpect(status().isServiceUnavailable());
