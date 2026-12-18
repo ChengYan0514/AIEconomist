@@ -32,7 +32,7 @@ public final class ServiceSettingsService {
     private final ObjectMapper json;
     private final AuditLog audit;
     private final TransactionTemplate transactions;
-    private volatile ServiceSettings cached;
+    private volatile SettingsSnapshot cached;
 
     public ServiceSettingsService(
             ServiceSettingsStore store, ServiceSettings defaults, SecretBox secrets,
@@ -47,7 +47,11 @@ public final class ServiceSettingsService {
     }
 
     public ServiceSettings current() {
-        ServiceSettings snapshot = cached;
+        return snapshot().current();
+    }
+
+    public SettingsSnapshot snapshot() {
+        SettingsSnapshot snapshot = cached;
         if (snapshot != null) return snapshot;
         synchronized (this) {
             if (cached == null) cached = loadEffective();
@@ -63,10 +67,10 @@ public final class ServiceSettingsService {
         transactions.executeWithoutResult(status -> {
             store.save(payload, actor);
             audit.record(actor, "SERVICE_SETTINGS_UPDATE", "SERVICE_SETTINGS", "service_config",
-                    AuditOutcome.SUCCEEDED, auditSummary(next));
+                    AuditOutcome.SUCCEEDED, next.auditSummary());
         });
         cached = loadEffective();
-        return cached;
+        return cached.current();
     }
 
     public String resolveChatApiKey(String candidate, boolean clearApiKey) {
@@ -77,10 +81,10 @@ public final class ServiceSettingsService {
         return resolveKey(candidate, clearApiKey, current().embedding().apiKey());
     }
 
-    private ServiceSettings loadEffective() {
+    private SettingsSnapshot loadEffective() {
         var stored = store.load();
         if (stored == null || stored.valueJson() == null || stored.valueJson().isBlank()) {
-            return defaults;
+            return SettingsSnapshot.initial(defaults, false);
         }
         try {
             JsonNode root = json.readTree(stored.valueJson());
@@ -89,9 +93,10 @@ public final class ServiceSettingsService {
             ChatModelConfig chat = readChat(root.path("chat"));
             EmbeddingModelConfig emb = readEmbedding(root.path("embedding"));
             var vector = StoredVectorSettings.read(root.path("vector"), defaults.vector(), secrets);
-            return new ServiceSettings(mineru, causal, chat, emb, vector, stored.updatedAt(), stored.updatedBy());
+            var loaded = new ServiceSettings(mineru, causal, chat, emb, vector, stored.updatedAt(), stored.updatedBy());
+            return SettingsSnapshot.loaded(loaded, defaults, root);
         } catch (Exception ignored) {
-            return defaults;
+            return SettingsSnapshot.initial(defaults, true);
         }
     }
 
@@ -169,22 +174,6 @@ public final class ServiceSettingsService {
                 "apiKeyEnc", secrets.encrypt(s.embedding().apiKey())));
         root.put("vector", StoredVectorSettings.encode(s.vector(), secrets));
         try { return json.writeValueAsString(root); } catch (Exception e) { throw new IllegalStateException(e); }
-    }
-
-    private static Map<String, Object> auditSummary(ServiceSettings s) {
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("mineruUrl", s.mineru().url().toString());
-        summary.put("causalEnabled", s.causal().enabled());
-        summary.put("causalUrl", s.causal().url().toString());
-        summary.put("chatBaseUrl", s.chat().baseUrl());
-        summary.put("chatModel", s.chat().model());
-        summary.put("chatEnableThinking", s.chat().enableThinking());
-        summary.put("chatThinkingStyle", s.chat().thinkingStyle().name());
-        summary.put("embeddingBaseUrl", s.embedding().baseUrl());
-        summary.put("embeddingModel", s.embedding().model());
-        summary.put("vectorEnabled", s.vector().enabled());
-        summary.put("vectorModel", s.vector().model());
-        return summary;
     }
 
     static String resolveKey(String incoming, boolean clear, String previous) {

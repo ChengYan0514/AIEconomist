@@ -2,29 +2,48 @@ package com.paperflow.main;
 
 import com.paperflow.adapters.causal.HttpCausalExtractor;
 import com.paperflow.adapters.files.FileStorage;
+import com.paperflow.adapters.files.MineruDeployment;
 import com.paperflow.adapters.files.MineruHealth;
+import com.paperflow.adapters.files.StorageInventory;
 import com.paperflow.adapters.persistence.DatabaseStatus;
 import com.paperflow.job.JobService;
 import com.paperflow.main.CausalConfiguration.CausalDatabase;
 import com.paperflow.settings.ServiceSettingsService;
+import com.paperflow.systemstatus.ConfigurationOverview;
 import com.paperflow.systemstatus.SystemStatus;
 import com.paperflow.systemstatus.SystemStatus.Probe;
 import com.paperflow.vector.VectorCompatibility;
 import com.paperflow.vector.VectorIndex;
 import com.paperflow.vector.model.VectorOptions;
 import jakarta.servlet.MultipartConfigElement;
+
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.ConfigurableEnvironment;
 
 import javax.sql.DataSource;
+import java.io.IOException;
 import java.util.List;
 
 import static com.paperflow.systemstatus.SystemStatus.Dependency.*;
 
 @Configuration(proxyBeanMethods = false)
 class SystemStatusConfiguration {
+    @Bean
+    ConfigurationOverview configurationOverview(ConfigurableEnvironment env, WorkspaceProperties workspace,
+                                                CausalProperties causal, MineruProperties mineru,
+                                                ServiceSettingsService settings) throws IOException {
+        var deployment = new MineruDeployment(workspace.mineruUrl(), mineru.mineruDeploymentVersion(), mineru.mineruInstanceId());
+        return new ConfigurationOverview(new StartupInventory(env, workspace, causal).read(), settings, deployment::matches);
+    }
+
+    @Bean
+    StorageInventory storageInventory(WorkspaceProperties workspace) {
+        return new StorageInventory(workspace.storage());
+    }
+
     @Bean
     SystemStatus systemStatus(
             DataSource source, CausalDatabase causalDb, FileStorage files,

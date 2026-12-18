@@ -68,6 +68,11 @@ class ServiceSettingsTest {
         ServiceSettingsService service = new ServiceSettingsService(
                 store, defaults, new SecretBox("unit-test-secret"), new ObjectMapper(), audit, new NoopTx());
 
+        store.rawJson = "{\"mineru\":{\"tier\":\"\",\"url\":\"\"},\"causal\":{\"enabled\":false}}";
+        assertThat(service.snapshot().stored()).containsExactlyInAnyOrder("mineru.tier", "causal.enabled");
+        store.rawJson = "{}";
+        assertThat(service.snapshot().stored()).hasSize(2);
+
         // 1. Configure DeepSeek Chat + SiliconFlow Embedding + custom MinerU port
         ServiceSettings saved = service.update("admin", new UpdateCommand(
                 new MineruUpdate("http://127.0.0.1:19002", "standard", 1800),

@@ -30,6 +30,8 @@ const Overview = lazy(() => import("./overview").then((m) => ({ default: m.Overv
 const Library = lazy(() => import("./papers/library").then((m) => ({ default: m.Library })))
 const PaperDetail = lazy(() => import("./papers/detail").then((m) => ({ default: m.PaperDetail })))
 const Roles = lazy(() => import("./roles").then((m) => ({ default: m.Roles })))
+const ConfigurationOverview = lazy(() => import("./configuration-overview").then((m) => ({ default: m.ConfigurationOverview })))
+const StorageManagement = lazy(() => import("./storage-management").then((m) => ({ default: m.StorageManagement })))
 const ServiceSettingsPage = lazy(() => import("./service-settings").then((m) => ({ default: m.ServiceSettingsPage })))
 const SystemStatus = lazy(() => import("./system-status").then((m) => ({ default: m.SystemStatus })))
 const Users = lazy(() => import("./users").then((m) => ({ default: m.Users })))
@@ -142,7 +144,7 @@ function App() {
     section === "jobs" ? "JOB_READ" :
     section === "openalex" ? "OPENALEX_MANAGE" :
     ["causal-graph", "causal-fields", "causal-extraction"].includes(section) ? "CAUSAL_READ" :
-    ["system-status", "service-settings", "users", "roles", "audit"].includes(section) ? "SYSTEM_MANAGE" : undefined
+    ["system-status", "configuration-overview", "storage-management", "service-settings", "users", "roles", "audit"].includes(section) ? "SYSTEM_MANAGE" : undefined
   const blocked = (!hasAdmin && section !== "overview") ||
     (required && !permissions.includes(required)) ||
     (section === "openalex" && !permissions.includes("JOB_READ"))
@@ -160,7 +162,9 @@ function App() {
     section === "causal-fields" && !id ? <CausalFieldsPage /> :
     section === "causal-extraction" ? id ? <CausalExtractionDetailPage key={id} batchId={decodeURIComponent(id)} /> : <CausalExtractionPage /> :
     section === "system-status" && !id ? <SystemStatus /> :
-    section === "service-settings" && !id ? <ServiceSettingsPage /> :
+    section === "configuration-overview" && !id ? <ConfigurationOverview key={location.search} /> :
+    section === "storage-management" && !id ? <StorageManagement /> :
+    section === "service-settings" && !id ? <ServiceSettingsPage group={new URLSearchParams(location.search).get("group")} /> :
     section === "users" && !id ? <Users onChange={refresh} onPasswordReset={(issued) => { setReset(issued); refresh() }} /> :
     section === "roles" ? <Roles key={path} id={id && id !== "new" ? decodeURIComponent(id) : undefined} editing={id === "new" || action === "edit"} /> :
     section === "audit" && !id ? <AuditLog /> : <Empty title="找不到此页面"><a href="/overview" className="inline-link">返回总览</a></Empty>

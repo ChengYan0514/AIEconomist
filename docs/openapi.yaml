@@ -408,6 +408,30 @@ paths:
         '200': {description: 总览响应头}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+  /configuration-overview:
+    get:
+      operationId: getConfigurationOverview
+      description: 仅 SYSTEM_MANAGE 可用。禁止缓存。本实例启动配置与服务缓存。凭据只显示状态，外部进程需在部署端核对。
+      responses:
+        '200':
+          description: 本实例启动配置与服务缓存。凭据只显示状态，外部进程需在部署端核对。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConfigurationOverview'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /storage-management:
+    get:
+      operationId: getStorageManagement
+      description: 仅 SYSTEM_MANAGE 可用。禁止缓存。只读检查固定目录。容量按文件系统报告，不创建目录或扫描文件。
+      responses:
+        '200':
+          description: 只读检查固定目录。容量按文件系统报告，不创建目录或扫描文件。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StorageManagement'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
   /system-status:
     get:
       operationId: checkSystemStatus
@@ -1486,6 +1510,46 @@ components:
         page: {type: integer}
         size: {type: integer}
         total: {type: integer, format: int64}
+    ConfigurationOverview:
+      type: object
+      required: [checkedAt, items, warnings]
+      properties:
+        checkedAt: {type: string, format: date-time}
+        savedAt: {type: [string, 'null'], format: date-time}
+        warnings: {type: array, items: {type: string}}
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, label, module, layer, target, value, source]
+            properties:
+              key: {type: string}
+              label: {type: string}
+              module: {type: string}
+              layer: {type: string, enum: [部署, 服务, 调优]}
+              target: {type: string, enum: [java, mineru, causal, chat, embedding, vector, mineru-compose, causal-compose, vite]}
+              value: {type: string, description: 安全展示值或未核实提示}
+              source: {type: string}
+              startup: {type: [string, 'null'], description: 服务配置覆盖的启动值及来源，省略密钥}
+    StorageManagement:
+      type: object
+      required: [checkedAt, locations]
+      properties:
+        checkedAt: {type: string, format: date-time}
+        locations:
+          type: array
+          items:
+            type: object
+            required: [id, path, state]
+            properties:
+              id: {type: string, enum: [root, originals, parsed, imports, staging, historicalOriginal, historicalParsed, shared, temp]}
+              path: {type: string}
+              state: {type: string, enum: [READ_WRITE, READ_ONLY, MISSING, UNAVAILABLE, TIMEOUT]}
+              filesystem: {type: [string, 'null']}
+              mountPoint: {type: [string, 'null'], description: 当前 Linux 进程挂载表中覆盖该路径的最近挂载点，无法核实时为空}
+              volume: {type: [string, 'null'], description: 本次检查内标识同一文件系统}
+              totalBytes: {type: [integer, 'null'], format: int64}
+              usableBytes: {type: [integer, 'null'], format: int64}
     SystemStatus:
       type: object
       additionalProperties: false

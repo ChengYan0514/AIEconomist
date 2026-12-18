@@ -177,7 +177,7 @@ class CausalConfiguration {
         };
     }
 
-    private static String resolveCausalUrl(CausalProperties causal, String mainUrl) {
+    static String resolveCausalUrl(CausalProperties causal, String mainUrl) {
         if (!causal.jdbcUrl().isBlank()) return causal.jdbcUrl();
         String host = causal.dbHost().isBlank() ? "localhost" : causal.dbHost();
         String port = causal.dbPort().isBlank() ? "5432" : causal.dbPort();

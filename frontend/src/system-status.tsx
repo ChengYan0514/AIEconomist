@@ -59,6 +59,7 @@ export function SystemStatus() {
   return <>
     <SectionHeader title="系统状态" description="核验数据库、MinerU 解析服务、文件存储、OpenAlex 快照与因果图谱服务的实时可用性。"
       actions={<>
+        <Button asChild variant="outline"><a href="/configuration-overview">配置总览</a></Button>
         <Button asChild variant="outline">
           <a href="/service-settings"><Settings2 size={15} aria-hidden="true" />服务配置</a>
         </Button>

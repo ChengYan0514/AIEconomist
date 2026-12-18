@@ -6,6 +6,8 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 public record ServiceSettings(
         MineruConfig mineru,
@@ -22,6 +24,22 @@ public record ServiceSettings(
                            EmbeddingModelConfig embedding, Instant updatedAt, String updatedBy) {
         this(mineru, causal, chat, embedding, new VectorConfig(false, "http://127.0.0.1:18004/v1",
                 "qwen3-embed-8b", 2048, ""), updatedAt, updatedBy);
+    }
+
+    Map<String, Object> auditSummary() {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("mineruUrl", mineru().url().toString());
+        summary.put("causalEnabled", causal().enabled());
+        summary.put("causalUrl", causal().url().toString());
+        summary.put("chatBaseUrl", chat().baseUrl());
+        summary.put("chatModel", chat().model());
+        summary.put("chatEnableThinking", chat().enableThinking());
+        summary.put("chatThinkingStyle", chat().thinkingStyle().name());
+        summary.put("embeddingBaseUrl", embedding().baseUrl());
+        summary.put("embeddingModel", embedding().model());
+        summary.put("vectorEnabled", vector().enabled());
+        summary.put("vectorModel", vector().model());
+        return summary;
     }
 
     public record VectorConfig(boolean enabled, String baseUrl, String model, int dimension, String apiKey) {

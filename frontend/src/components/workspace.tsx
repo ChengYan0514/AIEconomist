@@ -1,5 +1,5 @@
 import {
-  Activity, ArrowLeftRight, BarChart3, BookMarked, ChevronDown, ChevronRight, ClipboardList, Database, FileText,
+  Activity, ListTree, HardDrive, ArrowLeftRight, BarChart3, BookMarked, ChevronDown, ChevronRight, ClipboardList, Database, FileText,
   LayoutDashboard, LogOut, Menu, Network, PanelLeftClose, PanelLeftOpen, Search,
   Settings2, Shield, ShieldCheck, Sparkles, Upload, UsersRound, X,
 } from "lucide-react"
@@ -74,7 +74,9 @@ const navigationGroups: NavGroup[] = [
     label: "系统管理",
     items: [
       { path: "/system-status", label: "系统状态", icon: Activity, permission: "SYSTEM_MANAGE" },
+      { path: "/configuration-overview", label: "配置总览", icon: ListTree, permission: "SYSTEM_MANAGE" },
       { path: "/service-settings", label: "服务配置", icon: Settings2, permission: "SYSTEM_MANAGE" },
+      { path: "/storage-management", label: "存储管理", icon: HardDrive, permission: "SYSTEM_MANAGE" },
       { path: "/users", label: "用户管理", icon: UsersRound, permission: "SYSTEM_MANAGE" },
       { path: "/roles", label: "角色管理", icon: Shield, permission: "SYSTEM_MANAGE" },
       { path: "/audit", label: "审计日志", icon: ClipboardList, permission: "SYSTEM_MANAGE" },

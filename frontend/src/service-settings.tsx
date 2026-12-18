@@ -71,7 +71,7 @@ const EMBEDDING_PRESETS = [
   { label: "本地 Ollama", baseUrl: "http://host.docker.internal:11434/v1", model: "bge-m3", keyless: true },
 ]
 
-export function ServiceSettingsPage() {
+export function ServiceSettingsPage({ group }: { group: string | null }) {
   const query = useQuery<ServiceSettingsView>("/service-settings")
   const [mineruUrl, setMineruUrl] = useState("")
   const [mineruTier, setMineruTier] = useState("")
@@ -205,12 +205,20 @@ export function ServiceSettingsPage() {
   }
 
   const data = query.data
+  const ready = Boolean(data)
+  useEffect(() => {
+    if (!ready || !group) return
+    const section = document.getElementById("service-" + group)
+    section?.focus({ preventScroll: true })
+    section?.scrollIntoView({ block: "start" })
+  }, [ready, group])
 
   return <>
     <SectionHeader
       title="服务配置"
-      description="热更新 MinerU 解析地址、因果抽取引擎开关与地址、对话大模型及嵌入模型（支持云端 API Key 与本地免密部署），保存后立即生效，无需重启服务。"
+      description="管理 MinerU、因果抽取和全文向量化。保存会更新本实例的全部服务配置，切换 MinerU 地址还需同步部署设置。"
       actions={<>
+        <Button asChild variant="outline"><a href="/configuration-overview">配置总览</a></Button>
         <Button asChild variant="outline">
           <a href="/system-status"><Activity size={15} aria-hidden="true" />查看系统状态</a>
         </Button>
@@ -229,7 +237,7 @@ export function ServiceSettingsPage() {
       <Loading label="正在加载服务配置…" />
     ) : (
       <form onSubmit={handleSave} className="grid gap-5">
-        <section className="panel">
+        <section id="service-mineru" tabIndex={-1} className="panel scroll-mt-20">
           <div className="panel-bar">
             <div className="panel-title"><Server size={16} strokeWidth={1.7} aria-hidden="true" /><strong>MinerU 解析服务</strong></div>
             <Button type="button" variant="outline" size="sm" disabled={probing === "mineru"} onClick={() => runProbe("mineru")}>
@@ -259,14 +267,14 @@ export function ServiceSettingsPage() {
                 <input className="field tabular-nums" type="number" min={10} max={86400} value={mineruTimeout} onChange={(e) => setMineruTimeout(e.target.value)} />
               </label>
               <div className="flex items-end text-sm muted">
-                容器端口变更时直接修改地址并保存即可，后台任务与系统状态探针立即切换。
+                解析地址须与后端启动地址一致。切换前请排空任务，同步后端地址和已核验的部署版本并重启后端。
               </div>
             </div>
             <ProbeBanner result={probes["mineru"]} />
           </div>
         </section>
 
-        <section className="panel">
+        <section id="service-causal" tabIndex={-1} className="panel scroll-mt-20">
           <div className="panel-bar">
             <div className="panel-title"><Sparkles size={16} strokeWidth={1.7} aria-hidden="true" /><strong>因果抽取引擎（Causal Engine）</strong></div>
             <Button type="button" variant="outline" size="sm" disabled={probing === "causal-engine"} onClick={() => runProbe("causal-engine")}>
@@ -310,7 +318,7 @@ export function ServiceSettingsPage() {
           </div>
         </section>
 
-        <section className="panel">
+        <section id="service-chat" tabIndex={-1} className="panel scroll-mt-20">
           <div className="panel-bar">
             <div className="panel-title"><Bot size={16} strokeWidth={1.7} aria-hidden="true" /><strong>对话大模型（Chat LLM）</strong></div>
             <Button type="button" variant="outline" size="sm" disabled={probing === "chat"} onClick={() => runProbe("chat")}>
@@ -387,7 +395,7 @@ export function ServiceSettingsPage() {
           </div>
         </section>
 
-        <section className="panel">
+        <section id="service-embedding" tabIndex={-1} className="panel scroll-mt-20">
           <div className="panel-bar">
             <div className="panel-title"><Cpu size={16} strokeWidth={1.7} aria-hidden="true" /><strong>嵌入模型（Embedding Model）</strong></div>
             <Button type="button" variant="outline" size="sm" disabled={probing === "embedding"} onClick={() => runProbe("embedding")}>
@@ -444,7 +452,7 @@ export function ServiceSettingsPage() {
           </div>
         </section>
 
-        <section className="panel">
+        <section id="service-vector" tabIndex={-1} className="panel scroll-mt-20">
           <div className="panel-bar">
             <div className="panel-title"><DatabaseIcon size={16} aria-hidden="true" /><strong>全文向量化</strong></div>
             <div className="flex flex-wrap gap-2">

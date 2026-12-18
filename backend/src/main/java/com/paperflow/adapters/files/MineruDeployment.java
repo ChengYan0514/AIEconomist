@@ -12,9 +12,13 @@ public record MineruDeployment(URI endpoint, String version, String instanceId) 
         this(endpoint, version, "");
     }
 
+    public boolean matches(MineruConfig config) {
+        return version.strip().matches("[a-zA-Z0-9:+._@/-]{1,1024}") && base(endpoint).equals(base(config.url()));
+    }
+
     Profile profile(MineruConfig config) {
         URI base = base(config.url());
-        if (!version.strip().matches("[a-zA-Z0-9:+._@/-]{1,1024}") || !base(endpoint).equals(base)) {
+        if (!matches(config)) {
             throw new PaperConflict("PARSER_VERSION_UNKNOWN", "请为当前 MinerU 服务登记已核验的解析部署版本");
         }
         String tier = config.tier().isBlank() ? "deployment-default" : config.tier();

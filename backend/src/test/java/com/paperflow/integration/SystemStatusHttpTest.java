@@ -151,6 +151,11 @@ class SystemStatusHttpTest {
                     "personal-test-password");
             mvc.perform(get(PATH).session(user)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
             mvc.perform(head(PATH).session(user)).andExpect(status().isForbidden());
+            for (var path : List.of("/api/configuration-overview", "/api/storage-management")) {
+                mvc.perform(get(path)).andExpect(status().isUnauthorized());
+                mvc.perform(get(path).session(user)).andExpect(status().isForbidden());
+                mvc.perform(head(path).session(user)).andExpect(status().isForbidden());
+            }
         }
     }
 
