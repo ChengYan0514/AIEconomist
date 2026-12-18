@@ -1,6 +1,6 @@
 # 收口本地文件存储为单一根目录
 
-- Status: accepted（延续 [ADR 0004](0004-consolidate-paper-and-openalex-tables.md)，局部修订 [首版设计](../design.md) 与 [管理端规格](../spec.md) 的双目录存储约定）
+- Status: accepted（延续 [ADR 0004](0004-consolidate-paper-and-openalex-tables.md)，局部修订首版设计与 [管理端规格](../spec.md) 的双目录存储约定）
 
 ## 背景
 

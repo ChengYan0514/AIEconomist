@@ -55,13 +55,13 @@
 
 | 组件 | 路径 | 关键能力 |
 | :--- | :--- | :--- |
-| `Workspace` / `PageHeader` | [workspace.tsx](file:///data/bak/javaCode/paperflow-v2/frontend/src/components/workspace.tsx) | 可折叠侧边栏（`232px` / `60px`，持久化）、`48px` 顶栏（面包屑 + `⌘K` 全局检索 + 主题切换）、轻量科研客户端入口 |
-| `ThemeToggle` / `useTheme` | [theme.tsx](file:///data/bak/javaCode/paperflow-v2/frontend/src/components/theme.tsx) | Light / Dark / System 三态切换、系统主题监听与全局事件同步（驱动力导向图画布即时切换） |
-| `StatusBadge` / `Chip` / `JobChip` | [shared.tsx](file:///data/bak/javaCode/paperflow-v2/frontend/src/components/shared.tsx) | 语义状态映射、运行态温和呼吸圆点、可选 Tooltip 解释前置未完成或失败原因 |
-| `TableDensityControl` / `useTableDensity` | [shared.tsx](file:///data/bak/javaCode/paperflow-v2/frontend/src/components/shared.tsx) | 紧凑 / 默认 / 舒适三档表格行高切换并持久化至 `localStorage`（`aie.table.density`） |
-| `Drawer` | [drawer.tsx](file:///data/bak/javaCode/paperflow-v2/frontend/src/components/drawer.tsx) | `580px` / `680px` 右侧抽屉、固定顶部 Tab 栏、`ESC` 关闭与焦点还原 |
-| `Empty` / `TableSkeleton` / `Notice` | [shared.tsx](file:///data/bak/javaCode/paperflow-v2/frontend/src/components/shared.tsx) | 区分空数据/无搜索结果/无权限/报错状态；骨架屏占位；统一错误与提示横幅 |
-| `CausalForceGraph` | [components.tsx](file:///data/bak/javaCode/paperflow-v2/frontend/src/causal/components.tsx) | 订阅 `useTheme()`，画布背景、节点、标签底板与因果边颜色自动适配浅/深双主题 |
+| `Workspace` / `PageHeader` | [workspace.tsx](../frontend/src/components/workspace.tsx) | 可折叠侧边栏（`232px` / `60px`，持久化）、`48px` 顶栏（面包屑 + `⌘K` 全局检索 + 主题切换）、轻量科研客户端入口 |
+| `ThemeToggle` / `useTheme` | [theme.tsx](../frontend/src/components/theme.tsx) | Light / Dark / System 三态切换、系统主题监听与全局事件同步（驱动力导向图画布即时切换） |
+| `StatusBadge` / `Chip` / `JobChip` | [shared.tsx](../frontend/src/components/shared.tsx) | 语义状态映射、运行态温和呼吸圆点、可选 Tooltip 解释前置未完成或失败原因 |
+| `TableDensityControl` / `useTableDensity` | [shared.tsx](../frontend/src/components/shared.tsx) | 紧凑 / 默认 / 舒适三档表格行高切换并持久化至 `localStorage`（`aie.table.density`） |
+| `Drawer` | [drawer.tsx](../frontend/src/components/drawer.tsx) | `580px` / `680px` 右侧抽屉、固定顶部 Tab 栏、`ESC` 关闭与焦点还原 |
+| `Empty` / `TableSkeleton` / `Notice` | [shared.tsx](../frontend/src/components/shared.tsx) | 区分空数据/无搜索结果/无权限/报错状态；骨架屏占位；统一错误与提示横幅 |
+| `CausalForceGraph` | [components.tsx](../frontend/src/causal/components.tsx) | 订阅 `useTheme()`，画布背景、节点、标签底板与因果边颜色自动适配浅/深双主题 |
 
 ---
 

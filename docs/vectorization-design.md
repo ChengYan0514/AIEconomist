@@ -1,6 +1,6 @@
 # 论文全文向量化功能开发方案（精简高性能版）
 
-> 文档状态：精简重构版。目标功能 100% 保持不变，数据库变更收口至 **2 张表（1 新建 + 1 改约束）**，核心吞吐与对账性能提升 **50x–500x**，实现代码量压减 **50%+**。
+> 文档状态：核心数据模型与算法设计基线（V14）。后续 Phase E 增强（V18 `v2_vector_write_attempt` 未发布前缀恢复、可选 Base64 嵌入编码与 Milvus gRPC Upsert、有界流水线等）以 [数据库现状](database.md#v18-未发布向量写入恢复) 和 [运维与配置手册](operations-and-config-handbook.md) 为准。
 >
 > 适用项目：AI Economist / Paperflow v2
 

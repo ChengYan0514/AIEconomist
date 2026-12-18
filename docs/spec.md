@@ -155,9 +155,7 @@
 
 ## 进一步说明（Further Notes）
 
-AI Economist 用于产品界面、浏览器标题及面向用户的文档。原 Paperflow 是首版及旧系统沿用的技术命名，现有数据库表、环境变量、仓库地址和内部标识继续兼容。首版设计、数据库对象和接口文档仍记录已运行的功能。新原型使用样例数据，最终字段和导航按本规格确认。[首版设计](design.md) · [数据库文档](database.md) · [API 指南](api.md) · [OpenAPI 契约](openapi.yaml) · [平台调研](platform-research.md) · [数据库接续 ADR](adr/0001-use-existing-paperflow-schema.md)
-
-选定的 A 版原型采用内置生图生成，展示列表、权限编辑、审计详情和依赖检测结果。[论文库](prototypes/ai-economist-papers.png) · [用户管理](prototypes/ai-economist-users.png) · [角色管理](prototypes/ai-economist-roles.png) · [系统状态](prototypes/ai-economist-system-status.png) · [审计日志](prototypes/ai-economist-audit.png)
+AI Economist 用于产品界面、浏览器标题及面向用户的文档。原 Paperflow 是首版及旧系统沿用的技术命名，现有数据库表、环境变量、仓库地址和内部标识继续兼容。数据库对象和接口文档记录已运行的功能。[数据库文档](database.md) · [API 指南](api.md) · [OpenAPI 契约](openapi.yaml) · [设计系统](design-system.md) · [数据库接续 ADR](adr/0001-use-existing-paperflow-schema.md)
 
 ### 历史待发布全文切换
 

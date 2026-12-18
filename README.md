@@ -44,9 +44,9 @@ npm --prefix frontend run dev
 - 因果抽取默认关闭；启用时通过可选 Compose profile 启动 `causal-engine` Sidecar（`docker compose --profile causal up -d --build causal-engine`）并设置 `PAPERFLOW_CAUSAL_ENABLED=true`，模型凭据仅注入 `causal-engine`，详见 [causal-engine/README.md](causal-engine/README.md)。
 - 新版文件按原件修订和解析执行保存。任务中心保留预检、执行和重试记录。
 
-[运维与配置手册](docs/operations-and-config-handbook.md) · [管理端规格](docs/spec.md) · [平台调研](docs/platform-research.md) · [首版设计](docs/design.md)
+[运维与配置手册](docs/operations-and-config-handbook.md) · [管理端规格](docs/spec.md) · [客户端设计](docs/client-design.md) · [设计系统](docs/design-system.md) · [全文向量化设计](docs/vectorization-design.md)
 
-[数据库文档](docs/database.md) · [管理 API 指南](docs/api.md) · [OpenAPI 契约](docs/openapi.yaml) · [术语表](GLOSSARY.md)
+[数据库文档](docs/database.md) · [管理 API 指南](docs/api.md) · [管理端 OpenAPI](docs/openapi.yaml) · [客户端 OpenAPI](docs/openapi-client.yaml) · [术语表](GLOSSARY.md)
 
 ## 验证
 

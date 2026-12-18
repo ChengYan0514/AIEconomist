@@ -25,4 +25,4 @@
 
 
 上游 dataset/ 和 llm/ 为样本及运行产物，保留于源码与历史，但不属于生产执行包。
-部署、模式与验证命令以仓库 [运维手册](../docs/runbook.md#因果抽取部署与排障) 为准。
+部署、模式与验证命令以仓库 [运维与配置手册](../../docs/operations-and-config-handbook.md) 与 [causal-engine/README.md](../README.md) 为准。

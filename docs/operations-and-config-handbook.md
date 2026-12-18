@@ -275,7 +275,7 @@ java -jar backend/target/paperflow-v2-0.1.0-SNAPSHOT.jar \
 
 缓存损坏时系统**故意拒绝自动重算**，以防止静默掩盖磁盘/备份故障：
 1. 根据任务项错误信息找到对应的 `parse_id` 与目录 `parsed/<parse_id>/`。
-2. 从备份恢复该目录文件（与 `v2_parse_artifact.manifest_sha256` 一致）及 `v2_parse_block` 记录。
+2. 从备份恢复该目录文件（与 `v2_parse_artifact.manifest_sha256` 一致）及 `v2_content_block` 记录。
 3. 恢复完成后在任务详情点击「重试失败项」即可正常复用并发布。
 
 ---

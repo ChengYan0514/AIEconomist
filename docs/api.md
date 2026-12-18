@@ -40,6 +40,14 @@ unset password
 curl --fail-with-body -sS -b "$cookie" "$base/session"
 ```
 
+## 总览
+
+| 方法和路径 | 请求 | 成功响应 |
+| --- | --- | --- |
+| `GET /api/overview/summary` | 无 | `200`，未归档论文各处理状态计数、向量概览（按权限/可用性）与因果概览（需额外持有 `CAUSAL_READ`） |
+
+需要 `PAPER_READ` 权限。不可用的区块在响应中显式标记并支持重试；近期任务由任务接口按 `JOB_READ` 独立授权。
+
 ## 期刊目录
 
 | 方法和路径 | 请求 | 成功响应 |
@@ -258,7 +266,7 @@ S123,2024,Example paper,Alice;Bob,files/paper.pdf
 | --- | --- | --- |
 | `400` | `INVALID_INPUT` | 字段、分页、文件格式或范围无效，也涵盖应用层单文件 100 MiB 上限 |
 | `401` | `AUTH_REQUIRED`、`INVALID_LOGIN` | 需要有效会话，或登录凭据有误 |
-| `403` | `ACCESS_DENIED`、`PASSWORD_CHANGE_REQUIRED` | 权限不足、需要先改密，或请求未通过 CSRF 校验 |
+| `403` | `ACCESS_DENIED`、`CSRF_INVALID`、`PASSWORD_CHANGE_REQUIRED` | 权限不足、CSRF 令牌缺失或失效，或需要先改密 |
 | `404` | `PAPER_NOT_FOUND`、`JOB_NOT_FOUND`、`FILE_MISSING`、`USER_NOT_FOUND`、`AUDIT_EVENT_NOT_FOUND` | 论文、任务、文件、用户或审计事件不可读取 |
 | `409` | `PAPER_CHANGED`、`PAPER_ARCHIVED`、`DUPLICATE_PAPER`、`JOB_CONFLICT`、`CANDIDATE_MISSING`、`WORK_ALREADY_BOUND`、`USERNAME_TAKEN`、`LAST_SYSTEM_ADMIN`、`CONCURRENT_CHANGE` | 版本冲突、业务状态冲突或并发更新 |
 | `413` | `FILE_TOO_LARGE` | 超过 multipart 请求配置上限，单上传文件 256 MiB，请求体 257 MiB |
