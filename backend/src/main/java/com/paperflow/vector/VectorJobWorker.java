@@ -6,6 +6,7 @@ import com.paperflow.job.ClaimedJob;
 import com.paperflow.job.JobStore;
 import com.paperflow.job.JobJson;
 import com.paperflow.settings.ServiceSettingsService;
+import com.paperflow.settings.ServiceSettings.VectorConfig;
 import com.paperflow.vector.model.VectorException;
 import com.paperflow.vector.model.VectorOptions;
 import org.slf4j.Logger;
@@ -13,6 +14,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.HashSet;
+import java.util.function.BooleanSupplier;
 import java.time.OffsetDateTime;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletionException;
@@ -49,7 +52,7 @@ public final class VectorJobWorker implements AutoCloseable {
         this.pipeline = pipeline;
         this.sync = sync;
         this.cleanup = cleanup;
-        this.commit = new VectorCommit(store, json, transactions, options.collection());
+        this.commit = new VectorCommit(store, json, options.collection(), options.cleanupGraceSeconds());
     }
 
     public void start(long delay) {
@@ -86,30 +89,35 @@ public final class VectorJobWorker implements AutoCloseable {
     }
 
     private boolean tick(boolean reconcile) {
+        long generation = pipeline.generation();
         var config = settings.current().vector();
         if (!config.enabled()) return false;
         int limit = reconcile ? 1 : options.claimBatchSize();
-        var claimed = transactions.execute(status -> store.claim(reconcile ? "VECTOR_SYNC" : "VECTORIZE", limit, options.collection()));
-        if (claimed == null || claimed.isEmpty()) return false;
-        var batch = claimed.stream().map(ClaimedJob::item).toList();
-        execute(reconcile, batch, config);
+        var batch = transactions.execute(status -> claim(reconcile, limit));
+        if (batch == null || batch.isEmpty()) return false;
+        execute(reconcile, batch, config, () -> generation == pipeline.generation() && config.equals(settings.current().vector()));
         return batch.size() == limit;
     }
 
-    private void execute(boolean reconcile, List<JobItem> batch, com.paperflow.settings.ServiceSettings.VectorConfig config) {
+    private List<JobItem> claim(boolean reconcile, int limit) {
+        var claimed = store.claim(reconcile ? "VECTOR_SYNC" : "VECTORIZE", limit, options.collection())
+                .stream().map(ClaimedJob::item).toList();
+        if (!reconcile && !claimed.isEmpty()) store.registerWrites(VectorCommit.keys(json, claimed));
+        return claimed;
+    }
+
+    private void execute(boolean reconcile, List<JobItem> batch, VectorConfig config, BooleanSupplier current) {
         var deadline = OffsetDateTime.now().plusHours(1).plus(options.timeout());
-        var heartbeat = scheduler.scheduleAtFixedRate(() -> safe(() -> {
-            for (var item : batch) jobs.renew(item.jobId(), item.sequence(), 180, deadline);
-        }), 45, 45, TimeUnit.SECONDS);
+        var heartbeat = scheduler.scheduleAtFixedRate(() -> {
+            for (var item : batch) safe(() -> jobs.renew(item.jobId(), item.sequence(), 180, deadline));
+        }, 45, 45, TimeUnit.SECONDS);
         try {
             if (reconcile) {
                 var item = batch.get(0);
                 var totals = sync.run(item);
                 finish(batch, List.of(VectorCommit.outcome(item, "SUCCEEDED", "存量向量对账已完成", totals)));
             } else {
-                var result = pipeline.run(batch, config, () -> config.equals(settings.current().vector()));
-                commit.complete(result, config, config.equals(settings.current().vector()));
-                cleanup.request();
+                transactions.executeWithoutResult(status -> vectorize(batch, config, current));
             }
         } catch (RuntimeException failure) {
             var cause = failure instanceof CompletionException ? failure.getCause() : failure;
@@ -117,10 +125,16 @@ public final class VectorJobWorker implements AutoCloseable {
             String code = cause instanceof VectorException error ? error.code() : "EXECUTION_FAILED";
             String message = cause instanceof VectorException ? cause.getMessage() : "执行失败，可查看服务日志或重试";
             finish(batch, batch.stream().map(item -> VectorCommit.failed(item, code, message)).toList());
-            if (!reconcile) recover(batch);
         } finally {
             heartbeat.cancel(false);
+            if (!reconcile) cleanup.request();
         }
+    }
+
+    private void vectorize(List<JobItem> batch, VectorConfig config, BooleanSupplier current) {
+        var reserved = new HashSet<>(store.lockWrites(VectorCommit.keys(json, batch)));
+        var result = pipeline.run(batch, reserved, config, current);
+        commit.complete(result, config, current);
     }
 
     private void finish(List<JobItem> batch, List<VectorCommit.Outcome> outcomes) {
@@ -133,23 +147,11 @@ public final class VectorJobWorker implements AutoCloseable {
     }
 
     private void expire() {
-        var expired = transactions.execute(status -> {
+        transactions.executeWithoutResult(status -> {
             var items = store.expire();
             if (!items.isEmpty()) commit.audit(items.stream()
                     .map(item -> VectorCommit.failed(item, "CLAIM_EXPIRED", item.message())).toList());
-            return items;
         });
-        if (expired != null) recover(expired.stream().filter(item -> item.kind() == JobKind.VECTORIZE).toList());
-    }
-
-    private void recover(List<JobItem> items) {
-        if (items.isEmpty()) return;
-        var byId = new java.util.HashMap<String, JobItem>();
-        items.forEach(item -> byId.put(item.paperId(), item));
-        for (var paper : store.snapshots(byId.keySet().toArray(String[]::new))) {
-            cleanup.recover(byId.get(paper.paperId()), paper.snapshotHash());
-        }
-        cleanup.request();
     }
 
     private void safe(Runnable action) {

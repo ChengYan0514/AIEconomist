@@ -8,6 +8,9 @@ import com.paperflow.vector.model.VectorOptions;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.NoSuchElementException;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -20,20 +23,28 @@ import java.util.stream.IntStream;
 final class VectorBatchWriter implements AutoCloseable {
     private final VectorIndex index;
     private final VectorEmbedding embedding;
-    private final VectorOptions options;
     private final ExecutorService embed;
     private final ExecutorService writes;
+    private final int embedConcurrency;
+    private final int writeConcurrency;
+    private final int embedBatch;
+    private final int writeBatch;
 
     VectorBatchWriter(VectorIndex index, VectorEmbedding embedding, VectorOptions options) {
         this.index = index;
         this.embedding = embedding;
-        this.options = options;
-        this.embed = Executors.newFixedThreadPool(options.embedConcurrency());
-        this.writes = Executors.newFixedThreadPool(options.upsertConcurrency());
+        // Budget for dense float JSON, escaped text, scalars, and the in-memory row.
+        int slots = options.bufferBytes() / (96 * 1024);
+        embedConcurrency = Math.min(options.embedConcurrency(), slots / 3);
+        writeConcurrency = Math.min(options.upsertConcurrency(), slots / 3);
+        int rowsPerBatch = slots / (embedConcurrency + writeConcurrency + 1);
+        embedBatch = Math.min(options.embedBatchSize(), rowsPerBatch);
+        writeBatch = Math.min(options.upsertBatchSize(), rowsPerBatch);
+        this.embed = Executors.newFixedThreadPool(embedConcurrency);
+        this.writes = Executors.newFixedThreadPool(writeConcurrency);
     }
 
-    private record Slice(Work work, int index) {
-        TextChunker.Chunk chunk() { return work.chunks.chunks().get(index); }
+    private record Slice(Work work, int index, TextChunker.Chunk chunk) {
 
         VectorIndex.Row row(float[] vector) {
             var paper = work.paper;
@@ -45,28 +56,64 @@ final class VectorBatchWriter implements AutoCloseable {
         }
     }
 
-    void write(List<Work> work, VectorConfig config, BooleanSupplier current) {
-        var slices = work.stream().flatMap(item -> IntStream.range(0, item.chunks.chunks().size())
-                .mapToObj(i -> new Slice(item, i))).iterator();
+    private static final class Slices implements Iterator<Slice> {
+        private final Iterator<Work> papers;
+        private Iterator<TextChunker.Chunk> chunks = Collections.emptyIterator();
+        private Work work;
+        private int ordinal;
+
+        Slices(Iterator<Work> papers) { this.papers = papers; }
+
+        @Override public boolean hasNext() {
+            while (!chunks.hasNext() && papers.hasNext()) {
+                work = papers.next();
+                chunks = work.chunks.chunks();
+                ordinal = 0;
+            }
+            return chunks.hasNext();
+        }
+
+        @Override public Slice next() {
+            if (!hasNext()) throw new NoSuchElementException();
+            return new Slice(work, ordinal++, chunks.next());
+        }
+    }
+
+    void write(Iterator<Work> work, VectorConfig config, BooleanSupplier current) {
+        var slices = new Slices(work);
         var encodes = new ArrayDeque<CompletableFuture<List<Encoded>>>();
         var upserts = new ArrayDeque<CompletableFuture<Void>>();
-        var ready = new ArrayList<Encoded>();
-        while (slices.hasNext() || !encodes.isEmpty()) {
-            while (slices.hasNext() && encodes.size() < options.embedConcurrency()) {
-                var batch = new ArrayList<Slice>();
-                while (slices.hasNext() && batch.size() < options.embedBatchSize()) batch.add(slices.next());
-                encodes.add(CompletableFuture.supplyAsync(() -> encode(batch, config, current), embed));
-            }
-            for (var encoded : encodes.removeFirst().join()) {
-                ready.add(encoded);
-                if (ready.size() >= options.upsertBatchSize()) {
-                    submit(ready, upserts, current);
-                    ready.clear();
+        var ready = new ArrayList<Encoded>(writeBatch);
+        try {
+            while (slices.hasNext() || !encodes.isEmpty()) {
+                requireCurrent(current);
+                while (encodes.size() < embedConcurrency && slices.hasNext()) {
+                    var batch = new ArrayList<Slice>(embedBatch);
+                    while (batch.size() < embedBatch && slices.hasNext()) batch.add(slices.next());
+                    encodes.add(CompletableFuture.supplyAsync(() -> encode(batch, config, current), embed));
+                }
+                for (var encoded : takeCompleted(encodes)) {
+                    ready.add(encoded);
+                    if (ready.size() == writeBatch) {
+                        submit(ready, upserts, current);
+                        ready.clear();
+                    }
                 }
             }
+            if (!ready.isEmpty()) submit(ready, upserts, current);
+            while (!upserts.isEmpty()) upserts.removeFirst().join();
+        } finally {
+            // Joining the handled futures also drains later sub-batches when an earlier join fails.
+            encodes.forEach(future -> future.handle((result, error) -> null).join());
+            upserts.forEach(future -> future.handle((result, error) -> null).join());
         }
-        if (!ready.isEmpty()) submit(ready, upserts, current);
-        upserts.forEach(CompletableFuture::join);
+    }
+
+    private static List<Encoded> takeCompleted(ArrayDeque<CompletableFuture<List<Encoded>>> pending) {
+        CompletableFuture.anyOf(pending.toArray(CompletableFuture[]::new)).handle((result, error) -> null).join();
+        var completed = pending.stream().filter(CompletableFuture::isDone).findFirst().orElseThrow();
+        pending.remove(completed);
+        return completed.join();
     }
 
     private List<Encoded> encode(List<Slice> batch, VectorConfig config, BooleanSupplier current) {
@@ -91,7 +138,7 @@ final class VectorBatchWriter implements AutoCloseable {
     }
 
     private void submit(List<Encoded> batch, ArrayDeque<CompletableFuture<Void>> upserts, BooleanSupplier current) {
-        if (upserts.size() >= options.upsertConcurrency()) upserts.removeFirst().join();
+        if (upserts.size() >= writeConcurrency) upserts.removeFirst().join();
         var copied = List.copyOf(batch);
         upserts.add(CompletableFuture.runAsync(() -> upsert(copied, current), writes));
     }
@@ -103,7 +150,16 @@ final class VectorBatchWriter implements AutoCloseable {
             var rows = active.stream().map(slice -> slice.slice().row(slice.vector())).toList();
             requireCurrent(current);
             active.forEach(slice -> slice.slice().work().wrote = true);
-            index.upsert(rows);
+            retry(() -> {
+                requireCurrent(current);
+                try {
+                    index.upsert(rows);
+                } catch (VectorException error) {
+                    if (error.transientFailure()) active.forEach(slice -> slice.slice().work().ambiguousWrite = true);
+                    throw error;
+                }
+                return null;
+            });
         } catch (VectorException error) {
             active.forEach(slice -> slice.slice().work().error = error);
         }
@@ -128,7 +184,7 @@ final class VectorBatchWriter implements AutoCloseable {
     private record Encoded(Slice slice, float[] vector) {}
 
     @Override public void close() {
-        embed.shutdownNow();
-        writes.shutdownNow();
+        embed.shutdown();
+        writes.shutdown();
     }
 }

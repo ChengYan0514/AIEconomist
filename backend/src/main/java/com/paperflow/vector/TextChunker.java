@@ -8,9 +8,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Iterator;
+import java.util.function.Consumer;
 import java.util.Locale;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 public final class TextChunker {
@@ -18,7 +19,7 @@ public final class TextChunker {
     public record Chunk(String sectionTitle, String text, long startBlockSeq, long endBlockSeq) {}
     public record Result(List<Chunk> chunks, String contentHash) {}
 
-    private static final int HARD_LIMIT = 2600;
+    static final int HARD_LIMIT = 2600;
     private static final Set<String> HEADINGS = Set.of("title", "section_title", "heading");
     private static final Set<String> BODY = Set.of("text", "paragraph", "list", "list_item", "abstract");
     private static final Set<String> CAPTIONS = Set.of("table", "image", "figure", "equation", "interline_equation");
@@ -42,65 +43,44 @@ public final class TextChunker {
 
     public Result chunk(List<Block> blocks) {
         var chunks = new ArrayList<Chunk>();
-        var section = new Section("");
-        for (Block block : blocks) {
+        String hash = chunk(blocks.iterator(), chunks::add);
+        return new Result(List.copyOf(chunks), hash);
+    }
+
+    String chunk(Iterator<Block> blocks, Consumer<Chunk> output) {
+        var digest = newDigest();
+        var section = new ChunkSection("", target, overlap);
+        Consumer<Chunk> emit = chunk -> {
+            digest(digest, chunk.sectionTitle());
+            digest(digest, chunk.text());
+            digest.update(ByteBuffer.allocate(16).putLong(chunk.startBlockSeq()).putLong(chunk.endBlockSeq()).array());
+            output.accept(chunk);
+        };
+        while (blocks.hasNext()) {
+            Block block = blocks.next();
             if (block.type() == null || block.text() == null) continue;
             String type = block.type().strip().toLowerCase(Locale.ROOT);
             String body = "table".equals(type) ? TABLE_TAGS.matcher(block.text()).replaceAll(" ") : block.text();
             String text = SPACE.matcher(body).replaceAll(" ").strip();
             if (text.isEmpty()) continue;
             if (HEADINGS.contains(type)) {
-                append(section, chunks);
-                if (REFERENCES.matcher(text).matches()) return result(chunks);
-                section = new Section(text.equalsIgnoreCase("abstract") ? "abstract" : truncateTitle(text));
+                section.finish(emit);
+                if (REFERENCES.matcher(text).matches()) break;
+                section = new ChunkSection(text.equalsIgnoreCase("abstract") ? "abstract" : truncateTitle(text), target, overlap);
             } else if (BODY.contains(type) || validCaption(type, text)) {
-                if ("abstract".equals(type) && !"abstract".equals(section.title)) {
-                    append(section, chunks);
-                    section = new Section("abstract");
+                if ("abstract".equals(type) && !"abstract".equals(section.title())) {
+                    section.finish(emit);
+                    section = new ChunkSection("abstract", target, overlap);
                 }
-                section.add(text, block.sequence());
+                section.add(text, block.sequence(), emit);
             }
         }
-        append(section, chunks);
-        return result(chunks);
+        section.finish(emit);
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     private static boolean validCaption(String type, String text) {
         return CAPTIONS.contains(type) && text.codePointCount(0, text.length()) >= 20 && !PATH.matcher(text).matches();
-    }
-
-    private void append(Section section, List<Chunk> output) {
-        int[] text = section.text.codePoints().toArray();
-        for (int start = 0; start < text.length;) {
-            int end = boundary(section, text, start);
-            if (text.length - end < 120 && text.length - start <= HARD_LIMIT) end = text.length;
-            int left = start;
-            int right = end;
-            while (left < right && text[left] == ' ') left++;
-            while (right > left && text[right - 1] == ' ') right--;
-            if (left < right) {
-                output.add(new Chunk(section.title, new String(text, left, right - left),
-                        section.sequences.floorEntry(left).getValue(),
-                        section.sequences.floorEntry(right - 1).getValue()));
-            }
-            if (end == text.length) break;
-            start = Math.max(start + 1, right - overlap);
-        }
-    }
-
-    private int boundary(Section section, int[] text, int start) {
-        int end = Math.min(start + target, text.length);
-        if (end == text.length) return end;
-        int lower = start + Math.max(overlap + 1, target * 4 / 5);
-        Integer block = section.sequences.floorKey(end);
-        if (block != null && block >= lower) return block;
-        for (int i = end; i >= lower; i--) {
-            if (text[i] == ' ' && ".!?;。！？".indexOf(text[i - 1]) >= 0) return i;
-        }
-        for (int i = end; i >= lower; i--) {
-            if (text[i] == ' ') return i;
-        }
-        return end;
     }
 
     private static String truncateTitle(String title) {
@@ -111,15 +91,9 @@ public final class TextChunker {
         return new String(Arrays.copyOf(bytes, end), StandardCharsets.UTF_8);
     }
 
-    private static Result result(List<Chunk> chunks) {
+    private static MessageDigest newDigest() {
         try {
-            MessageDigest md5 = MessageDigest.getInstance("MD5");
-            for (Chunk chunk : chunks) {
-                digest(md5, chunk.sectionTitle());
-                digest(md5, chunk.text());
-                md5.update(ByteBuffer.allocate(16).putLong(chunk.startBlockSeq()).putLong(chunk.endBlockSeq()).array());
-            }
-            return new Result(List.copyOf(chunks), HexFormat.of().formatHex(md5.digest()));
+            return MessageDigest.getInstance("MD5");
         } catch (NoSuchAlgorithmException error) {
             throw new IllegalStateException(error);
         }
@@ -131,24 +105,4 @@ public final class TextChunker {
         md5.update(bytes);
     }
 
-    private static final class Section {
-        final String title;
-        final StringBuilder text = new StringBuilder();
-        final TreeMap<Integer, Long> sequences = new TreeMap<>();
-        int length;
-
-        Section(String title) {
-            this.title = title;
-        }
-
-        void add(String value, long sequence) {
-            if (length > 0) {
-                text.append(' ');
-                length++;
-            }
-            sequences.put(length, sequence);
-            text.append(value);
-            length += value.codePointCount(0, value.length());
-        }
-    }
 }

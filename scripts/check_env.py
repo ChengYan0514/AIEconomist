@@ -51,6 +51,15 @@ UI_MANAGED_VARS = {
     "VECTOR_EMBEDDING_API_KEY",
 }
 
+VECTOR_CHOICES = {
+    "PAPERFLOW_VECTOR_MILVUS_TRANSPORT": ("rest", "grpc"),
+    "PAPERFLOW_VECTOR_EMBEDDING_ENCODING": ("float", "base64"),
+}
+VECTOR_RANGES = {
+    "PAPERFLOW_VECTOR_SYNC_BATCH_SIZE": (1, 1000),
+    "PAPERFLOW_VECTOR_BUFFER_BYTES": (1048576, 268435456),
+}
+
 LEGACY_COMPAT_VARS = {"PAPERFLOW_LEGACY_STORAGE", "DATA_ROOT"}
 PLACEHOLDER_PATTERNS = ("/path/to/", "change-me-")
 
@@ -135,6 +144,13 @@ def check_local_env(
     unknown = sorted(set(active) - documented_keys)
     if unknown:
         errors.append(f"{env_path.name} contains unknown keys (check spelling): {', '.join(unknown)}")
+
+    for key, choices in VECTOR_CHOICES.items():
+        if key in active and active[key] not in choices:
+            errors.append(f"{env_path.name} requires {key} to be one of {', '.join(choices)}")
+    for key, (minimum, maximum) in VECTOR_RANGES.items():
+        if key in active and (not active[key].isdecimal() or not minimum <= int(active[key]) <= maximum):
+            errors.append(f"{env_path.name} requires {key} in the range {minimum}–{maximum}")
 
     has_jdbc_url = bool(active.get("PAPERFLOW_JDBC_URL"))
     db_parts = {"PAPERFLOW_DB_HOST", "PAPERFLOW_DB_PORT", "PAPERFLOW_DB_NAME", "PAPERFLOW_DB_SCHEMA"}

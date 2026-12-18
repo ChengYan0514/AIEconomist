@@ -89,7 +89,6 @@ public final class VectorSearchService {
             var paper = store.snapshots(ids).get(0);
             store.remove(id, paper.snapshotHash(), collection);
             var canceled = store.cancelPaper(id);
-            canceled.forEach(item -> cleanup.recover(item, paper.snapshotHash()));
             audit.record(actor, "PAPER_VECTOR_REMOVE", "PAPER", id, AuditOutcome.SUCCEEDED, Map.of("canceledItems", canceled.size()));
             return detail(id);
         });

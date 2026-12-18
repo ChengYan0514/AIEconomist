@@ -53,6 +53,19 @@ class EnvConfigDriftTest {
                 .containsExactlyInAnyOrderElementsOf(referenced);
     }
 
+    @Test
+    void vectorDeploymentOptionsDocumentTheConfiguredDefaults() throws IOException {
+        Path root = findRepoRoot();
+        String yaml = Files.readString(root.resolve("backend/src/main/resources/application.yml"));
+        String example = Files.readString(root.resolve(".env.example"));
+        for (String binding : List.of("PAPERFLOW_VECTOR_MILVUS_TRANSPORT:rest", "PAPERFLOW_VECTOR_EMBEDDING_ENCODING:float",
+                "PAPERFLOW_VECTOR_SYNC_BATCH_SIZE:200", "PAPERFLOW_VECTOR_BUFFER_BYTES:134217728",
+                "MILVUS_DATABASE:default", "MILVUS_TOKEN:")) {
+            assertThat(yaml).contains("${" + binding + "}");
+            assertThat(example.lines()).contains("# " + binding.replace(':', '='));
+        }
+    }
+
     private static void collectMatches(Path file, Pattern pattern, Set<String> target) throws IOException {
         Matcher matcher = pattern.matcher(Files.readString(file));
         while (matcher.find()) target.add(matcher.group(1));

@@ -34,6 +34,7 @@ class ReadQueryParityHttpTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired FullTextStore fullText;
     @Autowired VectorStore vectors;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     private MockHttpSession session;
 
     @BeforeEach
@@ -157,7 +158,13 @@ class ReadQueryParityHttpTest {
         assertThat(blocks.get(4).text()).isEqualTo("x = y");
         assertThat(blocks.get(5).text()).isEqualTo("Footnote body");
         assertThat(blocks.get(6).text()).isEqualTo("First reference\nSecond reference");
-        var input = vectors.legacyBlocks(new String[]{"legacy-001"});
+        var input = transactions.execute(status -> {
+            var result = new java.util.ArrayList<com.paperflow.vector.model.VectorRows.BlockRow>();
+            try (var rows = vectors.blocks(new String[]{"{\"paperId\":\"legacy-001\"}"})) {
+                rows.forEachRemaining(result::add);
+            }
+            return result;
+        });
         assertThat(input).extracting(row -> row.sequence()).containsExactly(0L, 2L, 4L, 8L, 10L);
         assertThat(input).extracting(row -> row.text()).containsExactly("Existing published text", "Heading",
                 "Figure caption", "Table caption", "x = y");

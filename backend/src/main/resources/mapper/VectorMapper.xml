@@ -29,7 +29,10 @@
     <select id="details" resultType="com.paperflow.vector.model.VectorRows$Detail">
         SELECT p.paper_id, <include refid="status"><property name="collectionParam" value="#{collection}"/></include> AS vector_status,
             v.source, COALESCE(v.chunk_count, 0) AS vector_chunk_count, COALESCE(v.collection_name, #{collection}) AS collection_name,
-            v.model_name, v.vectorized_at, v.last_error, COALESCE(v.cleanup_pending, false) AS cleanup_pending
+            v.model_name, v.vectorized_at, v.last_error, (COALESCE(v.cleanup_pending, false) OR EXISTS (
+                SELECT 1 FROM v2_vector_write_attempt a JOIN v2_job_item i USING (job_id, sequence)
+                WHERE a.paper_id = p.paper_id AND i.state = 'FAILED'
+            )) AS cleanup_pending
         <include refid="join"/> WHERE p.paper_id = ANY(<include refid="idArray"/>)
     </select>
     <select id="counts" resultType="com.paperflow.vector.model.VectorRows$Count">
@@ -53,8 +56,15 @@
         <if test="after != null">AND p.paper_id &gt; #{after}</if>
         ORDER BY p.paper_id LIMIT #{limit}
     </select>
-    <select id="publishedBlocks" resultType="com.paperflow.vector.model.VectorRows$BlockRow">
-        SELECT a.paper_id, b.sequence, b.block_type AS type,
+    <select id="streamBlocks" resultType="com.paperflow.vector.model.VectorRows$BlockRow" fetchSize="8">
+        WITH targets AS MATERIALIZED (
+            SELECT t.* FROM <include refid="batchRows"/> AS t("paperId" text, "parseId" uuid)
+        ), legacy_blocks AS MATERIALIZED (
+            SELECT b.file_id, b.block_id, b.block_seq, b.block_type, b.block_text
+            FROM targets t JOIN block b ON b.file_id = t."paperId"
+            WHERE t."parseId" IS NULL AND b.block_type NOT IN (<include refid="excludedBlocks"/>)
+        )
+        SELECT t."paperId" AS paper_id, b.sequence, b.block_type AS type,
             CASE WHEN b.block_type IN ('table', 'image', 'figure', 'equation', 'interline_equation') THEN
                 COALESCE((SELECT string_agg(caption, ' ' ORDER BY ord)
                     FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(b.attributes->'captions') = 'array'
@@ -65,25 +75,18 @@
                     NULLIF(btrim(b.attributes->>'table_caption'), ''), NULLIF(btrim(b.attributes->>'image_caption'), ''),
                     NULLIF(btrim(b.attributes->>'img_caption'), ''), b.body)
             ELSE b.body END AS text
-        FROM v2_content_block b JOIN v2_parse_artifact a USING (parse_id)
-        WHERE b.parse_id = ANY(ARRAY[
-            <foreach collection="parseIds" item="id" separator=",">CAST(#{id} AS uuid)</foreach>
-        ])
-        AND b.block_type NOT IN ('discarded', 'reference', 'references', 'header', 'footer', 'page_number', 'page_footnote', 'footnote')
-        ORDER BY a.paper_id, b.sequence
-    </select>
-    <select id="legacyBlocks" resultType="com.paperflow.vector.model.VectorRows$BlockRow">
-        WITH selected_blocks AS MATERIALIZED (
-            SELECT file_id, block_id, block_seq, block_type, block_text FROM block
-            WHERE file_id = ANY(<include refid="idArray"/>)
-            AND block_type NOT IN ('discarded', 'reference', 'references', 'header', 'footer', 'page_number', 'page_footnote', 'footnote')
-        )
+        FROM targets t
+        JOIN v2_parse_artifact a ON a.parse_id = t."parseId" AND a.paper_id = t."paperId"
+        JOIN v2_content_block b ON b.parse_id = a.parse_id
+        WHERE b.block_type NOT IN (<include refid="excludedBlocks"/>)
+        UNION ALL
         SELECT b.file_id AS paper_id, b.block_seq AS sequence, b.block_type AS type,
             COALESCE(NULLIF(bi.image_caption, ''), NULLIF(bt.table_caption, ''), b.block_text) AS text
-        FROM selected_blocks b
+        FROM legacy_blocks b
         <include refid="com.paperflow.adapters.persistence.FullTextMapper.legacyImageAndTable"/>
-        ORDER BY b.file_id, b.block_seq
+        ORDER BY paper_id, sequence
     </select>
+    <sql id="excludedBlocks">'discarded', 'reference', 'references', 'header', 'footer', 'page_number', 'page_footnote', 'footnote'</sql>
     <sql id="keyFilter">
         WHERE (p.paper_id = ANY(<include refid="idArray"/>) OR p.matched_work_id = ANY(<include refid="idArray"/>))
     </sql>
@@ -249,15 +252,40 @@
                 v.cleanup_targets || jsonb_build_object(v.collection_name || ':' || v.chunk_prefix, gen_random_uuid()::text)
                 ELSE v.cleanup_targets END
     </insert>
-    <insert id="addCleanup">
-        INSERT INTO v2_paper_vector AS v (paper_id, state, snapshot_hash, collection_name, cleanup_pending, cleanup_targets)
-        VALUES (#{paperId}, 'FAILED', #{snapshotHash}, #{collection}, true,
-            jsonb_build_object(#{collection} || ':' || #{prefix}, gen_random_uuid()::text))
-        ON CONFLICT (paper_id) DO UPDATE SET cleanup_pending = true, cleanup_targets = v.cleanup_targets || excluded.cleanup_targets
-        WHERE v.collection_name IS DISTINCT FROM #{collection} OR v.chunk_prefix IS DISTINCT FROM #{prefix}
+    <insert id="registerWrites">
+        INSERT INTO v2_vector_write_attempt (job_id, sequence, paper_id, collection_name, chunk_prefix)
+        SELECT i.job_id, i.sequence, i.paper_id, i.result->>'collectionName', i.result->>'pendingPrefix'
+        FROM <include refid="jobKeys"/> JOIN v2_job_item i ON i.job_id = x."jobId" AND i.sequence = x.sequence
+        WHERE octet_length(i.paper_id) &lt;= 64
     </insert>
+    <select id="lockWrites" resultType="com.paperflow.job.JobItemKey" flushCache="true">
+        SELECT a.job_id, a.sequence
+        FROM <include refid="jobKeys"/> JOIN v2_vector_write_attempt a ON a.job_id = x."jobId" AND a.sequence = x.sequence
+        JOIN v2_job_item i ON i.job_id = a.job_id AND i.sequence = a.sequence
+        WHERE i.state = 'RUNNING' AND i.claim_until &gt; clock_timestamp()
+        ORDER BY a.job_id, a.sequence FOR UPDATE OF a
+    </select>
+    <delete id="forgetWrites">
+        DELETE FROM v2_vector_write_attempt a USING <include refid="jobKeys"/>
+        WHERE a.job_id = x."jobId" AND a.sequence = x.sequence
+    </delete>
+    <select id="abandonedWrites" resultType="com.paperflow.vector.model.VectorRows$WriteAttempt" flushCache="true">
+        SELECT a.job_id, a.sequence, a.paper_id, a.collection_name, a.chunk_prefix,
+            EXISTS (SELECT 1 FROM v2_paper_vector v WHERE v.paper_id = a.paper_id
+                AND v.collection_name = a.collection_name AND v.chunk_prefix = a.chunk_prefix) AS published
+        FROM v2_vector_write_attempt a LEFT JOIN v2_job_item i USING (job_id, sequence)
+        WHERE COALESCE(a.retry_at, COALESCE(i.finished_at, a.created_at) + #{graceSeconds} * interval '1 second')
+            &lt;= clock_timestamp() AND i.state IS DISTINCT FROM 'RUNNING'
+        ORDER BY a.retry_at, a.job_id, a.sequence LIMIT 100 FOR UPDATE OF a SKIP LOCKED
+    </select>
+    <update id="scheduleWrites">
+        UPDATE v2_vector_write_attempt a SET retry_at = clock_timestamp() + #{delaySeconds} * interval '1 second'
+        FROM <include refid="jobKeys"/> WHERE a.job_id = x."jobId" AND a.sequence = x.sequence
+    </update>
     <select id="cleanupBatch" resultType="com.paperflow.vector.model.VectorRows$CleanupRow">
-        SELECT paper_id, cleanup_targets::text AS targets FROM v2_paper_vector WHERE cleanup_pending
+        SELECT paper_id, cleanup_targets::text AS targets,
+            CASE WHEN state = 'INDEXED' THEN collection_name || ':' || chunk_prefix END AS active_key
+        FROM v2_paper_vector WHERE cleanup_pending
         <if test="ids != null">AND paper_id = ANY(<include refid="idArray"/>)</if>
         ORDER BY updated_at, paper_id LIMIT 100
     </select>

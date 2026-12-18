@@ -25,7 +25,10 @@ public final class VectorRows {
     public record SearchPaper(String paperId, String matchedWorkId, String title, String authors, long revision,
                               UUID publishedParseId, String source, String chunkPrefix, int chunkCount) {}
     public record Count(VectorStatus status, long total) {}
+    public record BlockTarget(String paperId, UUID parseId) {}
+    public record WriteAttempt(UUID jobId, int sequence, String paperId, String collectionName,
+                               String chunkPrefix, boolean published) {}
     public record BlockRow(String paperId, long sequence, String type, String text) {}
-    public record CleanupRow(String paperId, String targets) {}
+    public record CleanupRow(String paperId, String targets, String activeKey) {}
     public record LegacyClaim(String paperId, String snapshotHash, long version, String prefix, int chunkCount) {}
 }

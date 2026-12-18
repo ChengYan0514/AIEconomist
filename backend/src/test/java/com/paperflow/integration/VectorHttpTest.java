@@ -101,6 +101,10 @@ class VectorHttpTest extends VectorWorkspace {
                 long version = get("/api/papers/legacy-001").path("version").asLong();
                 write(post("/api/papers/legacy-001/archive").param("version", String.valueOf(version)), null, 200);
             }
+            if (remove) {
+                cleanup.request();
+                verify(index, after(250).never()).delete(anyString(), anyList());
+            }
             release.countDown();
             await(vectorJob, "FAILED");
             verify(index, timeout(3000).atLeastOnce()).delete(eq("vector_test"), anyList());
@@ -137,6 +141,10 @@ class VectorHttpTest extends VectorWorkspace {
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/vector/overview").session(reader)).andExpect(status().isOk());
         mvc.perform(http.write(post("/api/vector/search"), reader, json.createObjectNode().put("query", "test")))
                 .andExpect(status().isForbidden());
+        clearInvocations(embedding);
+        await(start(false), "SUCCEEDED");
+        verify(index, never()).upsert(anyList());
+        verifyNoInteractions(embedding);
         write(delete("/api/papers/legacy-001/vector"), null, 202);
         assertThat(search().path("hits")).isEmpty();
         verify(index, never()).delete(anyString(), anyList());

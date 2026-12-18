@@ -1,39 +1,52 @@
 package com.paperflow.adapters.vector;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.vector.VectorIndex;
 import com.paperflow.vector.model.VectorException;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.StreamSupport;
 
-public final class MilvusRestClient implements VectorIndex {
+public final class MilvusRestClient implements VectorIndex, AutoCloseable {
     private static final List<String> SCALARS = List.of("chunk_id", "work_id", "source_id", "publication_year");
     private final VectorHttp http;
     private final String base;
     private final String token;
     private final String collection;
+    private final String database;
+    private final MilvusGrpcUpsert grpc;
 
     public MilvusRestClient(HttpClient client, ObjectMapper json, Duration timeout, URI base,
                             String user, String password, String collection) {
+        this(client, json, timeout, base, password.isBlank() ? "" : user + ":" + password, collection, "default", null);
+    }
+
+    public MilvusRestClient(HttpClient client, ObjectMapper json, Duration timeout, URI base,
+                            String token, String collection, String database, MilvusGrpcUpsert grpc) {
         http = new VectorHttp(client, json, timeout);
         this.base = base + "/v2/vectordb/";
-        this.token = password.isBlank() ? "" : user + ":" + password;
+        this.token = token;
         this.collection = collection;
+        this.database = database;
+        this.grpc = grpc;
     }
 
     @Override
     public void upsert(List<Row> rows) {
+        if (grpc != null) {
+            grpc.upsert(rows);
+            return;
+        }
         JsonNode data = call("entities/upsert", Map.of("collectionName", collection, "data", rows));
-        if (data.path("upsertCount").asInt(-1) != rows.size()) {
+        var count = data.path("upsertCount");
+        boolean complete = count.isIntegralNumber() ? count.asLong() == rows.size()
+                : count.isTextual() && Integer.toString(rows.size()).equals(count.textValue());
+        if (!complete) {
             throw new VectorException("MILVUS_INCOMPLETE_UPSERT", "Milvus 确认的切片数与写入批次不符");
         }
     }
@@ -42,6 +55,9 @@ public final class MilvusRestClient implements VectorIndex {
     public void delete(String target, List<String> prefixes) {
         if (prefixes.isEmpty()) return;
         var filters = prefixes.stream().map(prefix -> {
+            if (!prefix.matches("(?s).+:v3:[0-9a-f]{8}:")) {
+                throw new VectorException("MILVUS_INVALID_DELETE_PREFIX", "Milvus 清理需要平台切片前缀");
+            }
             String workId = prefix.substring(0, prefix.length() - ":v3:00000000:".length());
             return "(work_id == " + literal(workId) + " and " + like(prefix) + ")";
         }).toList();
@@ -50,17 +66,12 @@ public final class MilvusRestClient implements VectorIndex {
 
     @Override
     public List<Sample> samples() {
-        var rows = query("chunk_id != \"\"", 12, List.of("text", "dense_vector"));
-        try {
-            return StreamSupport.stream(rows.spliterator(), false).map(row ->
-                    new Sample(row.path("text").asText(), http.json().convertValue(row.path("dense_vector"), float[].class))).toList();
-        } catch (IllegalArgumentException error) {
-            throw new VectorException("INVALID_MILVUS_SAMPLE", "Milvus 样本缺少有效的稠密向量");
-        }
+        return MilvusSchema.samples(http.json(), query("chunk_id != \"\"", 12, List.of("text", "dense_vector")));
     }
 
     @Override
     public void checkSchema() {
+        if (grpc != null) grpc.checkSchema(http.json());
         var schema = describe();
         MilvusSchema.validate(schema, completeIndexes(schema));
     }
@@ -162,18 +173,12 @@ public final class MilvusRestClient implements VectorIndex {
         return call("collections/describe", Map.of("collectionName", collection));
     }
 
-    private JsonNode call(String path, Object body) {
+    private JsonNode call(String path, Map<String, ?> body) {
         return call(path, body, http.timeout());
     }
 
-    private JsonNode call(String path, Object body, Duration timeout) {
-        try {
-            var result = http.json().readTree(http.post("MILVUS", base + path, token, body, timeout));
-            if (result == null || !result.path("code").isIntegralNumber() || result.path("code").asInt() != 0) throw unavailable();
-            return result.path("data");
-        } catch (IOException error) {
-            throw unavailable();
-        }
+    private JsonNode call(String path, Map<String, ?> body, Duration timeout) {
+        return http.milvus(base + path, token, database, body, timeout);
     }
 
     private String like(String prefix) {
@@ -181,11 +186,11 @@ public final class MilvusRestClient implements VectorIndex {
     }
 
     private String literal(Object value) {
-        try {
-            return http.json().writeValueAsString(value);
-        } catch (JsonProcessingException error) {
-            throw new IllegalArgumentException("Milvus 筛选值无效");
-        }
+        return http.literal(value);
+    }
+
+    @Override public void close() {
+        if (grpc != null) grpc.close();
     }
 
     private static VectorException unavailable() {

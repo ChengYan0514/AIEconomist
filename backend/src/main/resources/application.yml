@@ -56,6 +56,13 @@ paperflow:
   csv-export-concurrency: ${PAPERFLOW_CSV_EXPORT_CONCURRENCY:2}
   job-delay: ${PAPERFLOW_JOB_DELAY:1000}
   job-fallback-delay: 10000
+  vector:
+    embedding-encoding: ${PAPERFLOW_VECTOR_EMBEDDING_ENCODING:float}
+    milvus-transport: ${PAPERFLOW_VECTOR_MILVUS_TRANSPORT:rest}
+    milvus-database: ${MILVUS_DATABASE:default}
+    milvus-token: ${MILVUS_TOKEN:}
+    sync-batch-size: ${PAPERFLOW_VECTOR_SYNC_BATCH_SIZE:200}
+    buffer-bytes: ${PAPERFLOW_VECTOR_BUFFER_BYTES:134217728}
   causal:
     enabled: ${PAPERFLOW_CAUSAL_ENABLED:false}
     default-mode: ${PAPERFLOW_CAUSAL_DEFAULT_MODE:RAW}

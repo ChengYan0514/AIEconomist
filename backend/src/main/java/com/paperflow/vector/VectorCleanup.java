@@ -1,6 +1,8 @@
 package com.paperflow.vector;
 
-import com.paperflow.job.JobItem;
+import com.paperflow.job.JobItemKey;
+import com.paperflow.vector.model.VectorRows.WriteAttempt;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.paperflow.job.JobJson;
 import com.paperflow.vector.model.VectorException;
 import com.paperflow.vector.model.VectorRows.CleanupRow;
@@ -12,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.stream.Collectors;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -21,25 +24,18 @@ public final class VectorCleanup implements AutoCloseable {
     private final VectorStore store;
     private final VectorIndex index;
     private final JobJson json;
+    private final TransactionTemplate transactions;
+    private final long graceSeconds;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean requested = new AtomicBoolean();
 
-    public VectorCleanup(VectorStore store, VectorIndex index, JobJson json) {
+    public VectorCleanup(VectorStore store, VectorIndex index, JobJson json, TransactionTemplate transactions, long graceSeconds) {
         this.store = store;
         this.index = index;
         this.json = json;
-    }
-
-    void recover(JobItem item, String snapshotHash) {
-        var data = json.tree(item.result());
-        if (data == null || !data.hasNonNull("pendingPrefix") || !data.hasNonNull("collectionName")) return;
-        String prefix = data.path("pendingPrefix").asText();
-        String collection = data.path("collectionName").asText();
-        if (prefix.startsWith(item.paperId() + ":v3:") && prefix.substring(item.paperId().length()).matches(":v3:[0-9a-f]{8}:")
-                && collection.matches("[A-Za-z_][A-Za-z_0-9]{0,127}") && item.paperId().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 64) {
-            store.addCleanup(item.paperId(), collection, prefix, snapshotHash);
-        }
+        this.transactions = transactions;
+        this.graceSeconds = graceSeconds;
     }
 
     public void request() {
@@ -51,7 +47,12 @@ public final class VectorCleanup implements AutoCloseable {
         if (!running.compareAndSet(false, true) || executor.isShutdown()) return;
         executor.submit(() -> {
             try {
-                while (requested.getAndSet(false)) clean(store.cleanupBatch(null));
+                while (requested.getAndSet(false)) {
+                    while (Boolean.TRUE.equals(transactions.execute(status -> cleanAbandoned()))) {
+                        // Continue while a full page of attempts was processed.
+                    }
+                    clean(store.cleanupBatch(null));
+                }
             } catch (RuntimeException error) {
                 LOG.warn("Vector cleanup will retry", error);
             } finally {
@@ -61,14 +62,41 @@ public final class VectorCleanup implements AutoCloseable {
         });
     }
 
+    private boolean cleanAbandoned() {
+        var attempts = store.abandonedWrites(graceSeconds);
+        var published = attempts.stream().filter(WriteAttempt::published).toList();
+        if (!published.isEmpty()) store.forgetWrites(keys(published));
+        var pending = attempts.stream().filter(attempt -> !attempt.published())
+                .collect(Collectors.groupingBy(WriteAttempt::collectionName));
+        pending.forEach((collection, group) -> {
+            try {
+                index.delete(collection, group.stream().map(WriteAttempt::chunkPrefix).toList());
+                store.forgetWrites(keys(group));
+            } catch (VectorException error) {
+                store.scheduleWrites(keys(group), 60);
+                LOG.warn("Unpublished vector cleanup will retry for collection {} ({})", collection, error.code());
+            }
+        });
+        return attempts.size() == 100;
+    }
+
+    private String[] keys(List<WriteAttempt> attempts) {
+        return VectorCommit.rows(json, attempts.stream().map(row -> new JobItemKey(row.jobId(), row.sequence())).toList());
+    }
+
     private void clean(List<CleanupRow> rows) {
         var grouped = new HashMap<String, List<Target>>();
         for (CleanupRow row : rows) {
             json.tree(row.targets()).fields().forEachRemaining(entry -> {
                 String key = entry.getKey();
                 int split = key.indexOf(':');
-                grouped.computeIfAbsent(key.substring(0, split), ignored -> new ArrayList<>())
-                        .add(new Target(row.paperId(), key, key.substring(split + 1), entry.getValue().asText()));
+                String prefix = key.substring(split + 1);
+                if (key.equals(row.activeKey()) || split < 1 || !platformPrefix(row.paperId(), prefix)) {
+                    store.acknowledgeCleanup(row.paperId(), json.write(Map.of(key, entry.getValue().asText())));
+                } else {
+                    grouped.computeIfAbsent(key.substring(0, split), ignored -> new ArrayList<>())
+                            .add(new Target(row.paperId(), key, prefix, entry.getValue().asText()));
+                }
             });
         }
         grouped.forEach((collection, targets) -> {
@@ -76,6 +104,10 @@ public final class VectorCleanup implements AutoCloseable {
                 delete(collection, targets.subList(start, Math.min(start + 100, targets.size())));
             }
         });
+    }
+
+    private static boolean platformPrefix(String paper, String prefix) {
+        return prefix.startsWith(paper) && prefix.substring(paper.length()).matches(":v3:[0-9a-f]{8}:");
     }
 
     private void delete(String collection, List<Target> targets) {

@@ -1,6 +1,8 @@
 package com.paperflow.adapters.vector;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.paperflow.vector.VectorIndex.Sample;
 import com.paperflow.vector.model.VectorException;
 
 import java.util.HashMap;
@@ -10,6 +12,15 @@ import java.util.stream.StreamSupport;
 
 final class MilvusSchema {
     private MilvusSchema() {}
+
+    static List<Sample> samples(ObjectMapper json, JsonNode rows) {
+        try {
+            return StreamSupport.stream(rows.spliterator(), false).map(row ->
+                    new Sample(row.path("text").asText(), json.convertValue(row.path("dense_vector"), float[].class))).toList();
+        } catch (IllegalArgumentException error) {
+            throw new VectorException("INVALID_MILVUS_SAMPLE", "Milvus 样本缺少有效的稠密向量");
+        }
+    }
 
     static void validate(JsonNode schema, List<JsonNode> indexes) {
         var fields = new HashMap<String, JsonNode>();

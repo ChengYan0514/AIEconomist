@@ -3,6 +3,7 @@ package com.paperflow.main;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.adapters.vector.EmbeddingRestClient;
 import com.paperflow.adapters.vector.MilvusRestClient;
+import com.paperflow.adapters.vector.MilvusGrpcUpsert;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.job.JobAudit;
 import com.paperflow.job.JobJson;
@@ -35,10 +36,12 @@ class VectorConfiguration {
             @Value("${PAPERFLOW_VECTOR_SYNC_CONCURRENCY:16}") int syncConcurrency,
             @Value("${PAPERFLOW_VECTOR_CHUNK_TARGET_CHARS:2200}") int target,
             @Value("${PAPERFLOW_VECTOR_CHUNK_OVERLAP_CHARS:300}") int overlap,
-            @Value("${PAPERFLOW_VECTOR_TIMEOUT:PT5M}") Duration timeout
+            @Value("${PAPERFLOW_VECTOR_TIMEOUT:PT5M}") Duration timeout,
+            @Value("${paperflow.vector.sync-batch-size}") int syncBatch,
+            @Value("${paperflow.vector.buffer-bytes}") int buffer
     ) {
         return new VectorOptions(collection, claim, embedBatch, embedConcurrency, upsertBatch, upsertConcurrency,
-                syncConcurrency, target, overlap, timeout);
+                syncConcurrency, target, overlap, timeout, syncBatch, buffer);
     }
 
     @Bean
@@ -50,15 +53,26 @@ class VectorConfiguration {
     VectorIndex vectorIndex(HttpClient vectorHttpClient, ObjectMapper json, VectorOptions options,
                             @Value("${MILVUS_URI:http://127.0.0.1:19530}") String uri,
                             @Value("${MILVUS_USER:root}") String user,
-                            @Value("${MILVUS_PASSWORD:}") String password) {
+                            @Value("${MILVUS_PASSWORD:}") String password,
+                            @Value("${paperflow.vector.milvus-token}") String token,
+                            @Value("${paperflow.vector.milvus-database}") String database,
+                            @Value("${paperflow.vector.milvus-transport}") String transport) {
         String secret = password.strip().replaceFirst("^([\"'])(.*)\\1$", "$2");
-        return new MilvusRestClient(vectorHttpClient, json, options.timeout(),
-                ServiceSettings.parseHttpUri(uri, "Milvus 地址"), user, secret, options.collection());
+        var address = ServiceSettings.parseHttpUri(uri, "Milvus 地址");
+        if (!database.matches("[A-Za-z_][A-Za-z_0-9]{0,254}")) throw new IllegalArgumentException("Milvus 数据库名称无效");
+        String auth = token.isBlank() && !secret.isBlank() ? user + ":" + secret : token;
+        var grpc = switch (transport) {
+            case "rest" -> null;
+            case "grpc" -> new MilvusGrpcUpsert(address, auth, database, options.collection(), options.timeout());
+            default -> throw new IllegalArgumentException("Milvus transport must be rest or grpc");
+        };
+        return new MilvusRestClient(vectorHttpClient, json, options.timeout(), address, auth, options.collection(), database, grpc);
     }
 
     @Bean
-    VectorEmbedding vectorEmbedding(HttpClient vectorHttpClient, ObjectMapper json, VectorOptions options) {
-        return new EmbeddingRestClient(vectorHttpClient, json, options.timeout());
+    VectorEmbedding vectorEmbedding(HttpClient vectorHttpClient, ObjectMapper json, VectorOptions options,
+                                    @Value("${paperflow.vector.embedding-encoding}") String encoding) {
+        return new EmbeddingRestClient(vectorHttpClient, json, options.timeout(), encoding);
     }
 
     @Bean
@@ -67,8 +81,8 @@ class VectorConfiguration {
     }
 
     @Bean
-    VectorCleanup vectorCleanup(VectorStore store, VectorIndex index, JobJson json) {
-        return new VectorCleanup(store, index, json);
+    VectorCleanup vectorCleanup(VectorStore store, VectorIndex index, JobJson json, TransactionTemplate transactions, VectorOptions options) {
+        return new VectorCleanup(store, index, json, transactions, options.cleanupGraceSeconds());
     }
 
     @Bean

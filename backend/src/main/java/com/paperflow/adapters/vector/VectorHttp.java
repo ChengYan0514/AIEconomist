@@ -44,6 +44,28 @@ record VectorHttp(HttpClient client, ObjectMapper json, Duration timeout) {
         }
     }
 
+    JsonNode milvus(String url, String token, String database, java.util.Map<String, ?> body, Duration duration) {
+        try {
+            var request = new java.util.HashMap<String, Object>(body);
+            request.put("dbName", database);
+            var result = json.readTree(post("MILVUS", url, token, request, duration));
+            if (result != null && result.path("code").isIntegralNumber() && result.path("code").asLong() == 0) {
+                return result.path("data");
+            }
+        } catch (IOException failure) {
+            throw error("MILVUS", false, false);
+        }
+        throw error("MILVUS", false, false);
+    }
+
+    String literal(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalArgumentException("Milvus 筛选值无效");
+        }
+    }
+
     static JsonNode milvusLongArray(JsonNode field) {
         if (field.isArray()) return field;
         var array = field.at("/longData/data");

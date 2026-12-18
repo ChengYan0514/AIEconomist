@@ -140,6 +140,51 @@ class VectorRestAdaptersTest {
         service.verify(config);
     }
 
+    @Test
+    void base64MatchesFloatAndRestoresResponseOrder() {
+        var floats = List.of(vector(3, -4), vector(1, 7));
+        var inputs = List.of("first", "second");
+        responses.put("/v1/embeddings", response(floats.get(1), floats.get(0)));
+        var expected = embedding.embed(config, inputs);
+        responses.put("/v1/embeddings", response(base64(floats.get(1)), base64(floats.get(0))));
+        var actual = base64Client().embed(config, inputs);
+        for (int i = 0; i < inputs.size(); i++) {
+            assertThat(com.paperflow.vector.model.EmbeddingVectors.cosine(actual.get(i), expected.get(i))).isGreaterThanOrEqualTo(.99999);
+        }
+        assertThat(requests.get("/v1/embeddings").path("encoding_format").asText()).isEqualTo("base64");
+    }
+
+    @Test
+    void rejectsMalformedBase64InvalidValuesAndIndices() {
+        var valid = base64(vector(1, 2));
+        var client = base64Client();
+        for (var invalid : List.of("bad!", base64(new float[]{1}), base64(vector(Float.NaN, 1)),
+                base64(vector(Float.POSITIVE_INFINITY, 1)), base64(vector(0, 0)))) {
+            responses.put("/v1/embeddings", response(valid, invalid));
+            assertThatThrownBy(() -> client.embed(config, List.of("first", "second"))).isInstanceOf(VectorException.class);
+        }
+        var row = Map.of("index", 0, "embedding", valid);
+        for (var rows : List.of(List.of(row), List.of(row, row), List.of(row, Map.of("index", 2, "embedding", valid)),
+                List.of(row, Map.of("index", 1.0, "embedding", valid)))) {
+            responses.put("/v1/embeddings", Map.of("data", rows));
+            assertThatThrownBy(() -> client.embed(config, List.of("first", "second"))).isInstanceOf(VectorException.class);
+        }
+    }
+
+    private EmbeddingRestClient base64Client() {
+        return new EmbeddingRestClient(HttpClient.newHttpClient(), json, Duration.ofSeconds(2), "base64");
+    }
+
+    private static Object response(Object second, Object first) {
+        return Map.of("data", List.of(Map.of("index", 1, "embedding", second), Map.of("index", 0, "embedding", first)));
+    }
+
+    private static String base64(float[] values) {
+        var bytes = java.nio.ByteBuffer.allocate(values.length * Float.BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        bytes.asFloatBuffer().put(values);
+        return java.util.Base64.getEncoder().encodeToString(bytes.array());
+    }
+
     private void success(String path, Object data) { responses.put(path, Map.of("code", 0, "data", data)); }
 
     private static float[] vector(float a, float b) {

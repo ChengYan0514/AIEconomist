@@ -55,7 +55,6 @@ public final class VectorSyncService implements AutoCloseable {
             requireActive(item);
             var page = store.syncCandidates(after, PAGE_SIZE);
             if (page.isEmpty()) return progress.result();
-            after = page.get(page.size() - 1).paperId();
             var keys = page.stream().flatMap(paper -> LegacyVectorMatch.keys(paper).stream()).distinct().toList();
             var groups = read(keys, indexed);
             var owners = owners(groups.keySet());
@@ -71,6 +70,7 @@ public final class VectorSyncService implements AutoCloseable {
                 }
             }
             checkpoint(item, claims, progress);
+            after = page.get(page.size() - 1).paperId();
         }
     }
 
@@ -99,7 +99,7 @@ public final class VectorSyncService implements AutoCloseable {
     }
 
     private Map<String, List<LegacyChunk>> read(List<String> keys, boolean indexed) {
-        int batch = indexed ? 200 : 1000;
+        int batch = options.syncBatchSize();
         var pending = new ArrayList<CompletableFuture<List<LegacyChunk>>>();
         for (int start = 0; start < keys.size(); start += batch) {
             var group = keys.subList(start, Math.min(start + batch, keys.size()));
