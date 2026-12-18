@@ -4,8 +4,14 @@ import com.paperflow.causal.graph.CausalFactReader;
 
 import java.util.List;
 
-public record CausalClaimSnapshot(String[] workIds, Long[] counts) {
+public record CausalClaimSnapshot(String[] workIds, Long[] counts, boolean projected) {
     public static final CausalClaimSnapshot EMPTY = new CausalClaimSnapshot(new String[0], new Long[0]);
+
+    public static final CausalClaimSnapshot PROJECTED = new CausalClaimSnapshot(new String[0], new Long[0], true);
+
+    public CausalClaimSnapshot(String[] workIds, Long[] counts) {
+        this(workIds, counts, false);
+    }
 
     public CausalClaimSnapshot {
         workIds = workIds == null ? new String[0] : workIds;

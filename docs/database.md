@@ -15,19 +15,19 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 
 ## 当前数据库对象总览
 
-当前 `widi_chengyan` schema 共包含 **33 张表（含 2 张已停用待删的历史参考表）、1 个视图（`v2_paper_read`）、4 个序列**（`v2_audit_event_event_id_seq`、`v2_client_citation_event_event_id_seq`、`claim_table_claim_id_seq`、`paper_claim_table_record_id_seq`），无自定义函数与触发器。按职责与读写边界分为五类：
+主库的业务对象按下表归类。单独配置因果库时，共享因果对象位于该库的 schema。版本化的运行控制表见各迁移说明。
 
 | 归属与边界 | 业务域 | 对象清单 | 职责说明 |
 | --- | --- | --- | --- |
-| **v2 自有（读写，16 表 + 1 视图）** | 账号、角色与审计（3 表） | `v2_admin`、`v2_role`、`v2_audit_event` | 平台用户、内置/自定义角色权限与不可变审计事件 |
+| **v2 自有（读写）** | 账号、角色与审计（3 表） | `v2_admin`、`v2_role`、`v2_audit_event` | 平台用户、内置/自定义角色权限与不可变审计事件 |
 | | 论文与新版全文（3 表 + 1 视图） | `v2_paper`、`v2_parse_artifact`、`v2_content_block`、`v2_paper_read`（视图） | 全部论文（含已全量迁入的历史论文）主数据、新版解析产物与内容块，以及单表读视图 |
 | | 常规处理任务（2 表） | `v2_job`、`v2_job_item` | 原件导入、文件解析、全文发布、OpenAlex 元数据导入与匹配、全文向量化与存量对账 |
 | | 论文向量（1 表） | `v2_paper_vector` | 当前可检索批次、论文快照及平台切片清理记录 |
-| | 因果工作区（4 表） | `v2_causal_batch`、`v2_causal_run`、`v2_causal_edge_index`、`v2_causal_snapshot` | 因果抽取批次与单篇运行记录、因果图谱与领域分析预聚合读模型 |
+| | 因果工作区（6 表） | `v2_causal_batch`、`v2_causal_run`、`v2_causal_edge_index`、`v2_causal_snapshot`、`v2_causal_paper_stats`、`v2_causal_projection_state` | 因果抽取批次与单篇运行记录、因果图谱与领域分析预聚合读模型 |
 | | 客户端工作区（2 表） | `v2_client_citation_task`、`v2_client_citation_event` | 按平台用户隔离的引文标注任务历史、人工审阅结果与阶段事件流 |
 | | 迁移历史（1 表） | `v2_flyway_schema_history` | v2 Flyway 版本管理表 |
 | **OpenAlex 本地作品库（原地读写，4 表）** | 作品、来源、作者与主题（4 表） | `work`、`work_source`、`work_author`、`work_topic` | 从 OpenAlex 快照导入并维护的规范化作品池，供书目匹配、期刊统计与因果学科筛选直接读写 |
-| **因果共享（原地读写，4 表）** | 因果事实与发布控制（4 表） | `claim_table`、`paper_claim_table`、`causal_publication_receipt`、`causal_dataset_revision` | 标准因果关系、论文级因果主张与原文证据、幂等发布回执及数据集版本号 |
+| **因果共享（原地读写）** | 因果事实与发布控制 | `claim_table`、`paper_claim_table`、`causal_publication_receipt`、`causal_dataset_revision`、可选 `causal_projection_change` | 标准因果关系、论文级因果主张与原文证据、幂等发布回执及数据集版本号 |
 | **历史 MinerU 全文（只读保留，7 表）** | 历史解析与内容块（7 表） | `text_file`、`block`、`block_image`、`block_table`、`block_equation`、`block_footnote`、`block_reference` | 旧版 MinerU 生成的解析路径与已发布结构化正文（外键已改指 `v2_paper`） |
 | **待删除历史归档（已停用，2 表）** | 旧论文登记参考（2 表） | `original_file`、`original_file_job` | 数据已全量迁入 `v2_paper`，系统不再读写，已标注 `DEPRECATED` 暂留参考，确认后可直接删除 |
 
@@ -310,7 +310,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 
 ## 因果事实与发布控制表（原地共享读写）
 
-按 [ADR 0002](adr/0002-causal-fact-write-boundary.md)，下列 4 张表原地承载历史与新增因果知识，由 `JdbcCausalFactReader` 读取、`JdbcCausalFactWriter` 以事务幂等方式写入。[因果读取](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalFactReader.java) · [因果写入](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalFactWriter.java)
+按 [ADR 0002](adr/0002-causal-fact-write-boundary.md)，下列必备表原地承载历史与新增因果知识，由 `JdbcCausalFactReader` 读取、`JdbcCausalFactWriter` 以事务幂等方式写入。[因果读取](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalFactReader.java) · [因果写入](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalFactWriter.java)
 
 | 表名 | 主键 / 关键约束 | 核心字段与用途 |
 | --- | --- | --- |
@@ -376,3 +376,15 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 失败或中断后，清理器仅领取任务已终止且写入锁已释放的登记，检查集合中的发布前缀后删除未发布切片。超时或进程中断等结果不明的写入至少等待一个向量服务超时周期再清理。
 删除失败保留登记并按 `retry_at` 重试。历史三段式前缀不属于此表。
 部署 V18 前排空上一版本的向量执行器。[V18 迁移](../backend/src/main/resources/db/migration/V18__vector_write_attempts.sql)
+
+## V19 因果投影与发布恢复
+
+- `v2_causal_paper_stats` 以 `work_id` 为主键，三个 bigint 列分别统计证据记录数、不同 `claim_id` 数、标准原因和结果变量的并集大小。零证据作品可无行。
+- `v2_causal_projection_state` 为单行表。初始 `applied_fact_revision`、`applied_topic_version` 与 `updated_at` 为空，首次构建后记录已应用版本和实际完成时间。`target_topic_version` 随 `v2_openalex_topic_revision` 同事务推进。边的修订记录该边上次计算时的事实版本。整图进度以单行表为准。
+- `v2_causal_run.publication_hash` 与 `publication_actor` 记录在途发布意图。主库通过因果库回执核对摘要和作品 ID 后确认运行和成功审计。
+- 独立 owner 脚本 `db/causal/V2__causal_projection_change.sql` 创建可选的 `causal_projection_change`，以修订为主键，记录作品和变更前后的 bigint 主张 ID 数组。零主张发布也记录变更。因果库运行账号需要 SELECT、INSERT 权限。由 owner 安装该表，部署可以在安装前继续使用全量重建。保留连续变更记录可启用增量，日志清理后落后的投影会自动全量重建。
+- 主库迁移只访问主库对象。事实与主题投影回填由应用分别读取两套数据源。默认空闲 10 秒或最多等待 60 秒开始合并刷新，每小时全量核对一次；事实不可用时保留图谱上一版本，依赖实时统计的请求返回 503。
+
+期刊目录每次读取当前统计。既有 `PAPERFLOW_JOURNAL_CACHE_TTL` 配置保留兼容，应用组装时停用期刊目录整页缓存。
+
+事实发布使用独立连接池，以便主库事务持有论文与运行锁时，事实事务仍可取得连接。同库配置使用主库连接地址和凭据，主库及事实查询继续共享主库读取连接池。

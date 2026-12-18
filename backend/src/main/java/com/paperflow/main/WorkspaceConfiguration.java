@@ -14,6 +14,7 @@ import com.paperflow.adapters.persistence.RemoteCausalPaperStore;
 import com.paperflow.adapters.web.AuditAttempt;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.causal.graph.CausalFactReader;
+import com.paperflow.causal.graph.CausalReadModelStore;
 import com.paperflow.fulltext.*;
 import com.paperflow.job.ParseJobs;
 import com.paperflow.job.JobAudit;
@@ -50,17 +51,18 @@ class WorkspaceConfiguration {
 
     @Bean
     PaperService paperService(PaperMapper mapper, CausalFactReader causalFacts, CausalProperties causal,
+                              CausalReadModelStore projection,
                               FileStorage files, TransactionTemplate transactions,
                               WorkspaceProperties config, AuditLog audit) {
-        PaperStore store = causal.hasSeparateDatasource() ? new RemoteCausalPaperStore(mapper, causalFacts) : mapper;
+        PaperStore store = new RemoteCausalPaperStore(mapper, causalFacts, projection, causal.hasSeparateDatasource());
         return new PaperService(store, files, transactions, config.openalexSchema(), audit);
     }
 
     @Bean
     JournalService journalService(JournalMapper mapper, CausalFactReader causalFacts, CausalProperties causal,
-                                  WorkspaceProperties config) {
-        JournalStore store = causal.hasSeparateDatasource() ? new RemoteCausalJournalStore(mapper, causalFacts) : mapper;
-        return new JournalService(store, config.openalexSchema(), config.journalCacheTtl());
+                                  WorkspaceProperties config, CausalReadModelStore projection) {
+        JournalStore store = new RemoteCausalJournalStore(mapper, causalFacts, projection, causal.hasSeparateDatasource());
+        return new JournalService(store, config.openalexSchema());
     }
 
     @Bean

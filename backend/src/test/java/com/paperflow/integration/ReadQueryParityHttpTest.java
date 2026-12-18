@@ -129,12 +129,19 @@ class ReadQueryParityHttpTest {
     @Test
     void causalVariableSearchCountsCauseAndEffectMatchesAndTreatsPunctuationLiterally() throws Exception {
         jdbc.update("""
-                INSERT INTO v2_causal_edge_index (claim_id, cause_standard, effect_standard, record_count,
-                    paper_count, diversity, positive_count, negative_count, null_count, mixed_count, subfields, revision)
-                VALUES (601, 'TaxCurve/中文_%', 'Elsewhere', 3, 1, 1, 3, 0, 0, 0, '{}', 1),
-                       (602, 'Elsewhere', 'TaxCurve/中文_%', 2, 1, 1, 2, 0, 0, 0, '{}', 1),
-                       (603, 'TaxCurve/中文XX', 'Elsewhere', 8, 1, 1, 8, 0, 0, 0, '{}', 1)
+                INSERT INTO claim_table (claim_id, cause_standard, effect_standard, claim_hash)
+                VALUES (601, 'TaxCurve/中文_%', 'Elsewhere', 'tax-a'), (602, 'Elsewhere', 'TaxCurve/中文_%', 'tax-b'),
+                       (603, 'TaxCurve/中文XX', 'Elsewhere', 'tax-c')
                 """);
+        jdbc.update("""
+                INSERT INTO paper_claim_table (paper_id, claim_id, sign_of_impact, type_of_relationship,
+                    claim, cause, effect, evidence, causal_inference_method, is_main_contribution)
+                SELECT 'W-search', id, 'positive', 'direct', 'claim', id || ':' || n, 'effect', 'evidence', 'RCT', true
+                FROM (VALUES (601, 3), (602, 2), (603, 8)) AS edges(id, records)
+                CROSS JOIN LATERAL generate_series(1, records) AS evidence(n)
+                """);
+        var http = new WorkspaceHttp(mvc, json);
+        mvc.perform(http.write(post("/api/causal/read-model/refresh"), session, null)).andExpect(status().isOk());
         mvc.perform(get("/api/causal/search/variables").session(session).param("q", "xCURVE/中文_%"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].variable").value("TaxCurve/中文_%"))

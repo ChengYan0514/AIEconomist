@@ -295,6 +295,7 @@ paths:
               schema: {$ref: '#/components/schemas/JournalDirectory'}
         '400': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /journals/{sourceId}:
     get:
       operationId: getJournal
@@ -310,6 +311,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error', description: JOURNAL_NOT_FOUND}
+        '503': {$ref: '#/components/responses/Error'}
   /papers:
     get:
       operationId: listPapers
@@ -337,6 +339,7 @@ paths:
                         type: array
                         items: {$ref: '#/components/schemas/Paper'}
         '400': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
     post:
       operationId: uploadPaper
       requestBody:
@@ -377,6 +380,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error', description: EXPORT_BUSY}
+        '503': {$ref: '#/components/responses/Error'}
     head:
       operationId: getPaperExportHeaders
       description: 需要 PAPER_CSV_EXPORT。检查导出响应头。
@@ -998,6 +1002,7 @@ paths:
       responses:
         '200': {description: 图谱总览摘要, content: {application/json: {schema: {$ref: '#/components/schemas/CausalGraphSummary'}}}}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /causal/graph:
     get:
       operationId: causalGraph
@@ -1013,6 +1018,7 @@ paths:
       responses:
         '200': {description: 因果网络子图, content: {application/json: {schema: {$ref: '#/components/schemas/CausalGraphData'}}}}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /causal/fields:
     get:
       operationId: causalFields
@@ -1020,6 +1026,7 @@ paths:
       responses:
         '200': {description: 领域分析结果, content: {application/json: {schema: {$ref: '#/components/schemas/CausalFieldAnalysis'}}}}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /causal/variables/{name}:
     get:
       operationId: causalVariableDetail
@@ -1102,13 +1109,21 @@ paths:
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50}}
       responses:
         '200': {description: 论文检索结果, content: {application/json: {schema: {type: array, items: {type: object}}}}}
+  /causal/read-model/status:
+    get:
+      operationId: causalReadModelStatus
+      description: 需要 CAUSAL_READ。返回源版本、投影进度、积压、实际完成时间及后台刷新状态。
+      responses:
+        '200': {description: 投影状态, content: {application/json: {schema: {$ref: '#/components/schemas/CausalProjectionStatus'}}}}
+        '403': {$ref: '#/components/responses/Error'}
   /causal/read-model/refresh:
     post:
       operationId: refreshCausalReadModel
-      description: 需要 SYSTEM_MANAGE 或 CAUSAL_EXTRACT。手动重建 v2_causal_edge_index 与 v2_causal_snapshot 读模型。
+      description: 需要 SYSTEM_MANAGE 或 CAUSAL_EXTRACT。手动强制全量重建边、作品统计与三个快照。
       responses:
         '200': {description: 刷新结果, content: {application/json: {schema: {type: object}}}}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /causal/extractions/estimate:
     post:
       operationId: estimateCausalExtraction
@@ -1834,6 +1849,20 @@ components:
         originalPath: {type: [string, 'null'], description: CSV 中的包内原件路径。未填写路径或旧任务未记录路径时为空。}
         reason: {type: [string, 'null'], description: 预检发现重复或问题的原因。}
         existingPaperId: {type: [string, 'null'], description: 预检发现已登记的重复论文时返回其实际 ID。}
+    CausalProjectionStatus:
+      type: object
+      required: [sourceAvailable, pending, refreshing, consecutiveFailures]
+      properties:
+        sourceAvailable: {type: boolean}
+        sourceRevision: {type: [integer, 'null'], format: int64}
+        appliedRevision: {type: [integer, 'null'], format: int64}
+        targetTopicVersion: {type: integer, format: int64}
+        appliedTopicVersion: {type: [integer, 'null'], format: int64}
+        revisionLag: {type: [integer, 'null'], format: int64}
+        refreshedAt: {type: [string, 'null'], format: date-time}
+        pending: {type: boolean}
+        refreshing: {type: boolean}
+        consecutiveFailures: {type: integer}
     CausalGraphSummary:
       type: object
       required: [overview, subfields, methods, version]

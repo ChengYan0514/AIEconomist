@@ -72,6 +72,8 @@ paperflow:
     max-calls: ${PAPERFLOW_CAUSAL_MAX_CALLS:2000}
     max-batch-targets: ${PAPERFLOW_CAUSAL_MAX_BATCH_TARGETS:500}
     cache-ttl: ${PAPERFLOW_CAUSAL_CACHE_TTL:PT12H}
+    refresh-idle-ms: ${PAPERFLOW_CAUSAL_REFRESH_IDLE_MS:10000}
+    refresh-max-wait-ms: ${PAPERFLOW_CAUSAL_REFRESH_MAX_WAIT_MS:60000}
     jdbc-url: ${PAPERFLOW_CAUSAL_JDBC_URL:}
     db-host: ${CAUSAL_DB_HOST:}
     db-port: ${CAUSAL_DB_PORT:}

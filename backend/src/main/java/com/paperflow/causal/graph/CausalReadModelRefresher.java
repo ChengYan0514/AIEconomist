@@ -1,158 +1,168 @@
 package com.paperflow.causal.graph;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.causal.graph.CausalGraphModels.*;
-import com.paperflow.causal.graph.CausalReadModelStore.*;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.paperflow.causal.graph.CausalProjection.*;
+import com.paperflow.causal.graph.CausalReadModelStore.SnapshotRow;
+import com.paperflow.causal.model.CausalUnavailable;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.*;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Collectors;
 
-public final class CausalReadModelRefresher {
+public final class CausalReadModelRefresher implements AutoCloseable {
     public static final String KEY_SUMMARY = "SUMMARY";
     public static final String KEY_DEFAULT_GRAPH = "DEFAULT_GRAPH";
     public static final String KEY_FIELDS = "FIELDS";
-    private static final Logger log = LoggerFactory.getLogger(CausalReadModelRefresher.class);
 
-    private final CausalFactReader facts;
+    private final CausalProjectionSource source;
     private final CausalReadModelStore store;
     private final ObjectMapper json;
     private final Duration cacheTtl;
-    private final Executor background;
+    private final CausalProjectionAssembler assembler;
+    private final CausalRefreshSchedule schedule;
     private final ReentrantLock refreshLock = new ReentrantLock();
-    private final AtomicBoolean asyncScheduled = new AtomicBoolean();
-    private final Map<String, CacheEntry<?>> memoryCache = new ConcurrentHashMap<>();
+    private final Map<String, CacheEntry> memoryCache = new ConcurrentHashMap<>();
+    private RefreshResult lastFullRefresh;
 
-    public CausalReadModelRefresher(
-            CausalFactReader facts, CausalReadModelStore store, ObjectMapper json, Duration cacheTtl, Executor background
-    ) {
-        this.facts = facts;
+    public CausalReadModelRefresher(CausalProjectionSource source, CausalReadModelStore store, ObjectMapper json,
+                                   Duration cacheTtl, CausalRefreshSchedule.Timing timing) {
+        this.source = source;
         this.store = store;
         this.json = json;
         this.cacheTtl = cacheTtl;
-        this.background = background;
+        this.assembler = new CausalProjectionAssembler(json);
+        this.schedule = new CausalRefreshSchedule(this, timing);
     }
 
-    public GraphSummary summary() {
-        return loadSnapshot(KEY_SUMMARY, GraphSummary.class);
+    public void start(Runnable recoverPublications) {
+        schedule.start(recoverPublications);
     }
 
-    public GraphData defaultGraph() {
-        return loadSnapshot(KEY_DEFAULT_GRAPH, GraphData.class);
-    }
+    public GraphSummary summary() { return loadSnapshot(KEY_SUMMARY, GraphSummary.class); }
+    public GraphData defaultGraph() { return loadSnapshot(KEY_DEFAULT_GRAPH, GraphData.class); }
+    public FieldAnalysis fields() { return loadSnapshot(KEY_FIELDS, FieldAnalysis.class); }
 
-    public FieldAnalysis fields() {
-        return loadSnapshot(KEY_FIELDS, FieldAnalysis.class);
-    }
-
-    public void ensureReadyAsync() {
-        long current = safeRevision();
-        SnapshotRow snapshot = store.findSnapshot(KEY_SUMMARY);
-        if (snapshot == null || snapshot.revision() != current) refreshAsync();
-    }
-
-    public void refreshAsync() {
-        if (!asyncScheduled.compareAndSet(false, true)) return;
-        background.execute(() -> {
-            try {
-                refreshNow();
-            } catch (Exception error) {
-                log.warn("Background causal read-model refresh failed", error);
-            } finally {
-                asyncScheduled.set(false);
-            }
-        });
-    }
+    public void refreshAsync() { schedule.wake(); }
 
     public RefreshResult refreshNow() {
+        try {
+            return refresh(true);
+        } finally {
+            refreshAsync();
+        }
+    }
+
+    public void refreshIfChanged() { refresh(false); }
+
+    public ProjectionStatus status() {
+        var current = inspect();
+        Long applied = current.state().appliedRevision();
+        Long revision = current.revision();
+        Long lag = applied == null || revision == null ? null : Math.max(0, revision - applied);
+        return new ProjectionStatus(revision != null, revision, applied, current.state().targetTopicVersion(),
+                current.state().appliedTopicVersion(), lag, current.state().updatedAt(),
+                current.pending() || schedule.pending(), refreshLock.isLocked(), schedule.failures());
+    }
+
+    Observation inspect() {
+        var main = store.state();
+        try {
+            return new Observation(main, source.revision(), null);
+        } catch (RuntimeException unavailable) {
+            return new Observation(main, null, unavailable);
+        }
+    }
+
+    private RefreshResult refresh(boolean force) {
+        Instant requestedAt = Instant.now();
         refreshLock.lock();
         try {
-            long revision = facts.datasetRevision();
-            Instant now = Instant.now();
-            var edgeRows = facts.listAllEdgeProjections();
-            var pairs = facts.listPaperClaimPairs();
-            Set<String> allWorks = new HashSet<>();
-            edgeRows.forEach(r -> allWorks.addAll(r.workIds()));
-            pairs.forEach(p -> allWorks.add(p.workId()));
-            var topicsByWork = store.loadWorkTopics(allWorks);
-            var indexedEdges = CausalProjectionBuilder.buildEdgeIndex(edgeRows, topicsByWork, revision);
-            var subfields = CausalProjectionBuilder.rankSubfields(indexedEdges);
-            var summary = CausalProjectionBuilder.buildSummary(
-                    facts.overview(CausalProjectionBuilder.OVERVIEW_MIN_RECORDS), subfields, facts.listMethods(), revision, now);
-            var defaultEdges = indexedEdges.stream()
-                    .filter(e -> e.recordCount() >= CausalProjectionBuilder.DEFAULT_GRAPH_MIN_RECORDS
-                            && e.diversity() >= CausalProjectionBuilder.DEFAULT_GRAPH_MIN_DIVERSITY)
-                    .limit(CausalProjectionBuilder.DEFAULT_GRAPH_MAX_EDGES)
-                    .toList();
-            var defaultGraph = CausalProjectionBuilder.buildGraph(defaultEdges, CausalProjectionBuilder.DEFAULT_GRAPH_MAX_NODES);
-            var fields = CausalProjectionBuilder.buildFieldAnalysis(pairs, topicsByWork,
-                    facts.listGlobalMethodCounts(), facts.listGlobalVariableCounts(10), facts.listGlobalRelations(8));
-            store.replaceReadModel(indexedEdges, List.of(
-                    new SnapshotRow(KEY_SUMMARY, revision, write(summary), now),
-                    new SnapshotRow(KEY_DEFAULT_GRAPH, revision, write(defaultGraph), now),
-                    new SnapshotRow(KEY_FIELDS, revision, write(fields), now)));
-            cachePut(KEY_SUMMARY, revision, summary, now);
-            cachePut(KEY_DEFAULT_GRAPH, revision, defaultGraph, now);
-            cachePut(KEY_FIELDS, revision, fields, now);
-            return new RefreshResult(revision, indexedEdges.size(), now);
+            for (int attempt = 0; attempt < 3; attempt++) {
+                var observation = inspect();
+                if (observation.revision() == null) {
+                    throw new CausalUnavailable("CAUSAL_DB_UNAVAILABLE", "因果事实库暂不可用", observation.error());
+                }
+                var base = observation.state();
+                if (!observation.pending()) {
+                    if (!force) return null;
+                    if (lastFullRefresh != null && lastFullRefresh.refreshedAt().equals(base.updatedAt())
+                            && lastFullRefresh.refreshedAt().isAfter(requestedAt)) return lastFullRefresh;
+                }
+                var result = rebuild(base, force || !base.permitsDelta());
+                if (result != null) return result;
+            }
+            throw new CausalUnavailable("CAUSAL_PROJECTION_CHANGED", "投影版本已变化，刷新将在后台重试");
         } finally {
             refreshLock.unlock();
         }
     }
 
-    @SuppressWarnings("unchecked")
+    private RefreshResult rebuild(State base, boolean full) {
+        var facts = source.capture(full ? null : base.appliedRevision());
+        var main = loadMainInputs(facts);
+        if (!main.state().equals(base)) return null;
+        var update = assembler.build(facts, main);
+        if (update == null && facts.changed() != null) {
+            facts = source.capture(null);
+            main = loadMainInputs(facts);
+            if (!main.state().equals(base)) return null;
+            update = assembler.build(facts, main);
+        }
+        if (update == null) throw new IllegalStateException("Causal projection inputs disagree within the source snapshot");
+        Instant completed = store.apply(update);
+        if (completed == null) return null;
+        memoryCache.clear();
+        var result = new RefreshResult(update.revision(), update.indexedEdges(), completed);
+        if (update.changed() == null) lastFullRefresh = result;
+        return result;
+    }
+
+    private MainInputs loadMainInputs(Facts facts) {
+        var works = facts.pairs().stream().map(CausalFactReader.PaperClaimPair::workId).collect(Collectors.toSet());
+        return store.projectionInputs(works, facts.changed() != null);
+    }
+
     private <T> T loadSnapshot(String key, Class<T> type) {
-        long current = safeRevision();
-        CacheEntry<?> cached = memoryCache.get(key);
-        if (cached != null && cached.revision == current && cached.expiresAt.isAfter(Instant.now())) {
-            return (T) cached.value;
+        var state = store.state();
+        var cached = memoryCache.get(key);
+        if (cached != null && state.equals(cached.state()) && cached.expiresAt().isAfter(Instant.now())) {
+            return type.cast(cached.value());
         }
         SnapshotRow row = store.findSnapshot(key);
         if (row == null) {
-            refreshNow();
+            refresh(state.appliedRevision() != null);
+            state = store.state();
             row = store.findSnapshot(key);
-        } else if (row.revision() != current) {
-            refreshAsync();
         }
-        T parsed = read(row.payload(), type);
-        cachePut(key, row.revision(), parsed, Instant.now());
+        if (row == null) throw new CausalUnavailable("CAUSAL_PROJECTION_UNAVAILABLE", "因果投影尚未就绪");
+        T parsed = parse(row, type);
+        memoryCache.put(key, new CacheEntry(state, parsed, Instant.now().plus(cacheTtl)));
         return parsed;
     }
 
-    private long safeRevision() {
+    private <T> T parse(SnapshotRow row, Class<T> type) {
         try {
-            return facts.datasetRevision();
-        } catch (Exception error) {
-            log.warn("Unable to read causal dataset revision, using 0", error);
-            return 0L;
-        }
-    }
-
-    private void cachePut(String key, long revision, Object value, Instant now) {
-        memoryCache.put(key, new CacheEntry<>(revision, value, now.plus(cacheTtl)));
-    }
-
-    private String write(Object value) {
-        try {
-            return json.writeValueAsString(value);
-        } catch (Exception error) {
-            throw new IllegalStateException("Cannot serialize causal snapshot", error);
-        }
-    }
-
-    private <T> T read(String value, Class<T> type) {
-        try {
-            return json.readValue(value, type);
-        } catch (Exception error) {
+            T result = json.readValue(row.payload(), type);
+            if (result instanceof GraphSummary summary) {
+                return type.cast(new GraphSummary(summary.overview(), summary.subfields(), summary.methods(),
+                        new DatasetVersion(row.revision(), "revision-" + row.revision(), row.refreshedAt())));
+            }
+            return result;
+        } catch (JsonProcessingException error) {
             throw new IllegalStateException("Cannot parse causal snapshot", error);
         }
     }
 
-    private record CacheEntry<T>(long revision, T value, Instant expiresAt) {}
+    @Override public void close() { schedule.close(); }
+
+    record Observation(State state, Long revision, RuntimeException error) {
+        boolean pending() { return revision == null || !state.matches(revision); }
+    }
+
+    private record CacheEntry(State state, Object value, Instant expiresAt) {}
 }

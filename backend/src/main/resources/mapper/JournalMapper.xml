@@ -71,6 +71,9 @@
                     FROM paper_claim_table
                     GROUP BY paper_id
                 </when>
+                <when test="claims.projected">
+                    SELECT work_id, claim_count FROM v2_causal_paper_stats
+                </when>
                 <otherwise>
                     SELECT work_id, claim_count
                     FROM unnest(
@@ -151,6 +154,9 @@
                     FROM paper_claim_table pct
                     WHERE pct.paper_id IN (SELECT tp.matched_work_id FROM target_papers tp WHERE tp.matched_work_id IS NOT NULL)
                     GROUP BY pct.paper_id
+                </when>
+                <when test="claims.projected">
+                    SELECT work_id, claim_count FROM v2_causal_paper_stats
                 </when>
                 <otherwise>
                     SELECT work_id, claim_count

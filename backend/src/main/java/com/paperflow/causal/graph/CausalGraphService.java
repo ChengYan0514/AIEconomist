@@ -33,6 +33,8 @@ public final class CausalGraphService {
         return refresher.summary();
     }
 
+    public ProjectionStatus refreshStatus() { return refresher.status(); }
+
     public FieldAnalysis fields() {
         return refresher.fields();
     }

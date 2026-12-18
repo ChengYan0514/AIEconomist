@@ -29,7 +29,7 @@ public final class CausalBatchRunner implements AutoCloseable {
     private final ExecutorService executor;
     private final Duration timeout;
     private final java.util.function.IntSupplier maxCalls;
-    private final Map<UUID, Future<?>> inFlight = new ConcurrentHashMap<>();
+    private final Set<UUID> inFlight = ConcurrentHashMap.newKeySet();
 
     public CausalBatchRunner(
             CausalBatchStore store, CausalExtractor extractor, CausalPublicationExecutor publisher, AuditLog audit,
@@ -52,16 +52,13 @@ public final class CausalBatchRunner implements AutoCloseable {
         BatchRow batch = store.findBatch(batchId);
         if (batch == null || batch.cancelled()) return;
         for (RunRow run : store.listQueuedRuns(batchId)) {
-            if (!inFlight.containsKey(run.runId())) {
-                inFlight.put(run.runId(), executor.submit(() -> executeRun(batch, run, actor)));
-            }
+            if (inFlight.add(run.runId())) executor.submit(() -> executeRun(batch, run, actor));
         }
     }
 
     public void cancel(UUID batchId) {
         for (RunRow run : store.listActiveRuns(batchId)) {
-            Future<?> future = inFlight.remove(run.runId());
-            if (future != null) future.cancel(true);
+            if (run.status() == RunStatus.PUBLISHING) continue;
             if (run.engineRunId() != null && !run.engineRunId().isBlank()) {
                 try { extractor.cancel(run.engineRunId()); }
                 catch (Exception ignored) { log.debug("Ignoring engine cancel error for {}", run.engineRunId()); }
@@ -71,10 +68,15 @@ public final class CausalBatchRunner implements AutoCloseable {
     }
 
     public void reconcileOnStartup() {
+        publisher.reconcilePublications(true);
         for (RunRow run : store.listInterruptedRuns()) {
             store.markFailed(run.runId(), "INTERRUPTED", "服务重启导致运行中断，可重试继续", run.metricsJson());
             store.finalizeBatchIfComplete(run.batchId());
         }
+    }
+
+    public void reconcilePublications() {
+        publisher.reconcilePublications(false);
     }
 
     public CausalPublicationExecutor publisher() {
@@ -159,6 +161,8 @@ public final class CausalBatchRunner implements AutoCloseable {
             publisher.emit(batchId, run, RunStatus.CANCELLED, run.stage(), RunMetrics.empty(), "CANCELLED");
             return;
         }
+        var latest = store.findRun(run.runId());
+        if (latest == null || latest.status() == RunStatus.PUBLISHING || latest.status() == RunStatus.SUCCEEDED) return;
         store.markFailed(run.runId(), code, message, run.metricsJson());
         audit.record(actor, "CAUSAL_RUN_FAILED", "CAUSAL_RUN", run.runId().toString(), AuditOutcome.FAILED,
                 Map.of("batchId", batchId.toString(), "workId", Objects.toString(run.workId(), ""), "code", code));

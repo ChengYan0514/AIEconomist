@@ -3,104 +3,89 @@ package com.paperflow.adapters.persistence;
 import com.paperflow.causal.extraction.CausalExtractionModels.ClaimPayloadRow;
 import com.paperflow.causal.extraction.CausalFactWriter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 
+import static com.paperflow.adapters.persistence.CausalFactSql.bigintArray;
+
 public final class JdbcCausalFactWriter implements CausalFactWriter {
+    private static final int MAX_ATTEMPTS = 3;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private final CausalEvidenceBatch evidence;
 
     public JdbcCausalFactWriter(JdbcTemplate jdbc, TransactionTemplate transactions) {
         this.jdbc = jdbc;
-        this.transactions = transactions;
+        this.transactions = new TransactionTemplate(transactions.getTransactionManager());
+        this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.evidence = new CausalEvidenceBatch(jdbc);
     }
 
     @Override
-    public void checkNoLegacyDuplicates(String workId, List<ClaimPayloadRow> rows) {
-        for (ClaimPayloadRow row : rows) {
-            if (existingEvidenceIds(workId, row.cause(), row.effect()).size() > 1) {
-                throw new IllegalStateException("LEGACY_DUPLICATE_RELATION: 历史存在重复关系键，已拒绝覆盖");
-            }
-        }
+    public Receipt findReceipt(UUID runId) {
+        return jdbc.query("""
+                SELECT payload_hash, work_id, row_count FROM causal_publication_receipt WHERE publication_id = ?
+                """, (rs, i) -> new Receipt(rs.getString(1), rs.getString(2), rs.getInt(3)), runId.toString())
+                .stream().findFirst().orElse(null);
     }
 
     @Override
     public PublishOutcome publishIdempotently(UUID runId, String workId, String payloadHash, List<ClaimPayloadRow> rows) {
-        String pubId = runId.toString();
-        return transactions.execute(status -> {
-            jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext('causal_pub'), hashtext(?))", Object.class, pubId);
-            List<String> receipts = jdbc.queryForList(
-                    "SELECT payload_hash FROM causal_publication_receipt WHERE publication_id = ?", String.class, pubId);
-            if (!receipts.isEmpty()) {
-                if (!receipts.get(0).equals(payloadHash)) {
-                    throw new IllegalStateException("PUBLICATION_HASH_CONFLICT: 同一发布键的载荷摘要冲突");
-                }
-                return new PublishOutcome(true, rows.size());
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return transactions.execute(status -> publish(runId, workId, payloadHash, rows));
+            } catch (RuntimeException error) {
+                if (attempt == MAX_ATTEMPTS || !retryable(error)) throw error;
             }
-            if (!rows.isEmpty()) {
-                jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext('causal_facts'), hashtext(?))", Object.class, workId);
-            }
-            for (ClaimPayloadRow row : rows) upsertClaimAndEvidence(workId, row);
+        }
+    }
+
+    private PublishOutcome publish(UUID runId, String workId, String payloadHash, List<ClaimPayloadRow> rows) {
+        lock("causal_pub", runId.toString());
+        Receipt receipt = findReceipt(runId);
+        if (receipt != null) {
+            receipt.verify(workId, payloadHash);
+            return new PublishOutcome(true, receipt.rowCount());
+        }
+        lock("causal_facts", workId);
+        var changes = evidence.write(workId, rows);
+        jdbc.update("""
+                INSERT INTO causal_publication_receipt (publication_id, payload_hash, work_id, row_count)
+                VALUES (?, ?, ?, ?)
+                """, runId.toString(), payloadHash, workId, rows.size());
+        boolean recordChanges = CausalFactSql.hasChangeLog(jdbc);
+        long revision = jdbc.queryForObject("""
+                INSERT INTO causal_dataset_revision (id, revision) VALUES (1, 1)
+                ON CONFLICT (id) DO UPDATE SET revision = causal_dataset_revision.revision + 1, updated_at = clock_timestamp()
+                RETURNING revision
+                """, Long.class);
+        if (recordChanges) {
             jdbc.update("""
-                    INSERT INTO causal_publication_receipt (publication_id, payload_hash, work_id, row_count)
+                    INSERT INTO causal_projection_change (revision, work_id, old_claim_ids, new_claim_ids)
                     VALUES (?, ?, ?, ?)
-                    """, pubId, payloadHash, workId, rows.size());
-            int bumped = jdbc.update("UPDATE causal_dataset_revision SET revision = revision + 1, updated_at = now() WHERE id = 1");
-            if (bumped != 1) {
-                jdbc.update("INSERT INTO causal_dataset_revision (id, revision) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET revision = causal_dataset_revision.revision + 1, updated_at = now()");
+                    """, revision, workId, bigintArray(changes.oldIds()), bigintArray(changes.newIds()));
+        }
+        return new PublishOutcome(false, rows.size());
+    }
+
+    private void lock(String namespace, String key) {
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))", Object.class, namespace, key);
+    }
+
+    private static boolean retryable(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql) {
+                for (Throwable item : sql) {
+                    if (item instanceof SQLException detail &&
+                            ("40P01".equals(detail.getSQLState()) || "40001".equals(detail.getSQLState()))) return true;
+                }
             }
-            return new PublishOutcome(false, rows.size());
-        });
-    }
-
-    private void upsertClaimAndEvidence(String workId, ClaimPayloadRow row) {
-        List<Long> existing = existingEvidenceIds(workId, row.cause(), row.effect());
-        if (existing.size() > 1) {
-            throw new IllegalStateException("LEGACY_DUPLICATE_RELATION: 历史存在重复关系键，已拒绝覆盖");
         }
-        long claimId = upsertClaim(row.claimCause(), row.claimEffect(), row.claimHash());
-        if (existing.isEmpty()) {
-            jdbc.update("""
-                    INSERT INTO paper_claim_table (paper_id, claim_id, sign_of_impact, type_of_relationship,
-                        claim, cause, cause_score, effect, effect_score, evidence, causal_inference_method,
-                        evidence_method_other_description, is_main_contribution, level_of_tentativeness,
-                        sources_of_exogenous_variation, statistical_significance)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, workId, claimId, row.signOfImpact(), row.typeOfRelationship(),
-                    row.claim(), row.cause(), row.causeScore(), row.effect(), row.effectScore(), row.evidence(),
-                    row.causalInferenceMethod(), row.evidenceMethodOtherDescription(), row.isMainContribution(),
-                    row.levelOfTentativeness(), row.sourcesOfExogenousVariation(), row.statisticalSignificance());
-        } else {
-            jdbc.update("""
-                    UPDATE paper_claim_table SET claim_id = ?, sign_of_impact = ?, type_of_relationship = ?,
-                        claim = ?, cause_score = ?, effect_score = ?, evidence = ?, causal_inference_method = ?,
-                        evidence_method_other_description = ?, is_main_contribution = ?, level_of_tentativeness = ?,
-                        sources_of_exogenous_variation = ?, statistical_significance = ?
-                    WHERE record_id = ? AND paper_id = ?
-                    """, claimId, row.signOfImpact(), row.typeOfRelationship(), row.claim(),
-                    row.causeScore(), row.effectScore(), row.evidence(), row.causalInferenceMethod(),
-                    row.evidenceMethodOtherDescription(), row.isMainContribution(), row.levelOfTentativeness(),
-                    row.sourcesOfExogenousVariation(), row.statisticalSignificance(), existing.get(0), workId);
-        }
-    }
-
-    private long upsertClaim(String cause, String effect, String hash) {
-        Long id = jdbc.queryForObject("""
-                INSERT INTO claim_table (cause_standard, effect_standard, claim_hash)
-                VALUES (?, ?, ?)
-                ON CONFLICT (claim_hash) DO UPDATE SET claim_hash = EXCLUDED.claim_hash
-                RETURNING claim_id
-                """, Long.class, cause, effect, hash);
-        if (id == null) throw new IllegalStateException("无法获取 claim_id");
-        return id;
-    }
-
-    private List<Long> existingEvidenceIds(String workId, String cause, String effect) {
-        return jdbc.queryForList("""
-                SELECT record_id FROM paper_claim_table
-                WHERE paper_id = ? AND cause = ? AND effect = ? ORDER BY record_id ASC
-                """, Long.class, workId, cause, effect);
+        return false;
     }
 }

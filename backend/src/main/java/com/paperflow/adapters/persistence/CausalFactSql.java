@@ -1,12 +1,15 @@
 package com.paperflow.adapters.persistence;
 
 import com.paperflow.causal.graph.CausalFactReader.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.SqlTypeValue;
 
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 
@@ -45,6 +48,16 @@ final class CausalFactSql {
             rs.getBigDecimal(17), rs.getBigDecimal(18), rs.getString(19));
 
     private CausalFactSql() {}
+
+    static boolean hasChangeLog(JdbcTemplate jdbc) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT to_regclass('causal_projection_change') IS NOT NULL", Boolean.class));
+    }
+
+    static SqlTypeValue bigintArray(Collection<Long> values) {
+        return (ps, index, type, name) -> ps.setArray(index,
+                ps.getConnection().createArrayOf("bigint", values.toArray(Long[]::new)));
+    }
 
     static String escapeLike(String query) {
         return query.toLowerCase(Locale.ROOT)

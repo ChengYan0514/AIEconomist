@@ -55,9 +55,11 @@ VECTOR_CHOICES = {
     "PAPERFLOW_VECTOR_MILVUS_TRANSPORT": ("rest", "grpc"),
     "PAPERFLOW_VECTOR_EMBEDDING_ENCODING": ("float", "base64"),
 }
-VECTOR_RANGES = {
+INTEGER_RANGES = {
     "PAPERFLOW_VECTOR_SYNC_BATCH_SIZE": (1, 1000),
     "PAPERFLOW_VECTOR_BUFFER_BYTES": (1048576, 268435456),
+    "PAPERFLOW_CAUSAL_REFRESH_IDLE_MS": (1, 60000),
+    "PAPERFLOW_CAUSAL_REFRESH_MAX_WAIT_MS": (1, 60000),
 }
 
 LEGACY_COMPAT_VARS = {"PAPERFLOW_LEGACY_STORAGE", "DATA_ROOT"}
@@ -148,9 +150,14 @@ def check_local_env(
     for key, choices in VECTOR_CHOICES.items():
         if key in active and active[key] not in choices:
             errors.append(f"{env_path.name} requires {key} to be one of {', '.join(choices)}")
-    for key, (minimum, maximum) in VECTOR_RANGES.items():
+    for key, (minimum, maximum) in INTEGER_RANGES.items():
         if key in active and (not active[key].isdecimal() or not minimum <= int(active[key]) <= maximum):
             errors.append(f"{env_path.name} requires {key} in the range {minimum}–{maximum}")
+
+    idle = active.get("PAPERFLOW_CAUSAL_REFRESH_IDLE_MS", "10000")
+    max_wait = active.get("PAPERFLOW_CAUSAL_REFRESH_MAX_WAIT_MS", "60000")
+    if idle.isdecimal() and max_wait.isdecimal() and int(idle) > int(max_wait):
+        errors.append(f"{env_path.name} requires the causal refresh idle time to be at most the maximum wait")
 
     has_jdbc_url = bool(active.get("PAPERFLOW_JDBC_URL"))
     db_parts = {"PAPERFLOW_DB_HOST", "PAPERFLOW_DB_PORT", "PAPERFLOW_DB_NAME", "PAPERFLOW_DB_SCHEMA"}

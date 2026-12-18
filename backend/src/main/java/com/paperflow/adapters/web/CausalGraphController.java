@@ -79,6 +79,9 @@ public class CausalGraphController {
         return service.searchPapers(q, limit);
     }
 
+    @GetMapping("/read-model/status")
+    ProjectionStatus refreshStatus() { return service.refreshStatus(); }
+
     @PostMapping("/read-model/refresh")
     RefreshResult refresh(Principal actor) {
         return service.refreshReadModel(actor.getName());

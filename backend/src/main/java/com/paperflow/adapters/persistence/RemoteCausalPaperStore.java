@@ -1,6 +1,7 @@
 package com.paperflow.adapters.persistence;
 
 import com.paperflow.causal.graph.CausalFactReader;
+import com.paperflow.causal.graph.CausalReadModelStore;
 import com.paperflow.paper.manage.PaperStore;
 import com.paperflow.paper.manage.PaperJobTarget;
 import com.paperflow.paper.model.Paper;
@@ -14,37 +15,46 @@ import java.util.function.Consumer;
 
 public final class RemoteCausalPaperStore implements PaperStore {
     private final PaperMapper mapper;
-    private final CausalFactReader causalFacts;
+    private final CausalPaperStatistics statistics;
+    private final boolean separate;
 
     public RemoteCausalPaperStore(PaperMapper mapper, CausalFactReader causalFacts) {
+        this(mapper, causalFacts, null, true);
+    }
+
+    public RemoteCausalPaperStore(PaperMapper mapper, CausalFactReader causalFacts,
+                                  CausalReadModelStore projection, boolean separate) {
         this.mapper = mapper;
-        this.causalFacts = causalFacts;
+        this.separate = separate;
+        this.statistics = new CausalPaperStatistics(causalFacts, projection, separate);
     }
 
     @Override
     public Paper get(String schema, String id) {
+        if (!separate) {
+            return statistics.projected() ? mapper.getWithClaims(schema, id, CausalClaimSnapshot.PROJECTED) : mapper.get(schema, id);
+        }
         Paper paper = mapper.getWithClaims(schema, id, CausalClaimSnapshot.EMPTY);
         if (paper == null || paper.matchedWorkId() == null || paper.matchedWorkId().isBlank()) return paper;
-        var summary = causalFacts.findPaperSummary(paper.matchedWorkId());
-        int claims = summary == null ? 0 : Math.toIntExact(summary.claimRecordCount());
-        return paper.withCausalClaims(claims);
+        if (statistics.projected()) return mapper.getWithClaims(schema, id, CausalClaimSnapshot.PROJECTED);
+        return paper.withCausalClaims(statistics.count(paper.matchedWorkId()));
     }
 
     @Override
     public List<Paper> getMany(String schema, List<String> ids) {
-        return mapper.getManyWithClaims(schema, ids, CausalClaimSnapshot.from(causalFacts));
+        return mapper.getManyWithClaims(schema, ids, statistics.claims());
     }
 
     @Override
     public List<Paper> list(String schema, PaperFilter filter, long offset, int size) {
-        return mapper.listWithClaims(schema, filter, offset, size, CausalClaimSnapshot.from(causalFacts));
+        return mapper.listWithClaims(schema, filter, offset, size, statistics.claims());
     }
 
     @Override
     public long export(String schema, PaperFilter filter, Consumer<PaperCsvRow> output) {
         CausalClaimSnapshot claims = filter.causalStatus() == null
                 ? CausalClaimSnapshot.EMPTY
-                : CausalClaimSnapshot.from(causalFacts);
+                : statistics.claims();
         return mapper.exportWithClaims(schema, filter, claims, output);
     }
 
@@ -52,7 +62,7 @@ public final class RemoteCausalPaperStore implements PaperStore {
     public long count(PaperFilter filter) {
         CausalClaimSnapshot claims = filter.causalStatus() == null
                 ? CausalClaimSnapshot.EMPTY
-                : CausalClaimSnapshot.from(causalFacts);
+                : statistics.claims();
         return mapper.countWithClaims(filter, claims);
     }
 

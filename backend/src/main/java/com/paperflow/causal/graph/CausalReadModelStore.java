@@ -27,7 +27,9 @@ public interface CausalReadModelStore {
     ) {}
 
     SnapshotRow findSnapshot(String key);
-    void replaceReadModel(List<EdgeIndexRow> edges, List<SnapshotRow> snapshots);
+    CausalProjection.State state();
+    CausalProjection.MainInputs projectionInputs(Collection<String> works, boolean incremental);
+    Instant apply(CausalProjection.Update update);
     List<EdgeIndexRow> queryEdges(GraphQuery query);
     List<CausalFactReader.NamedCountRow> searchVariables(String query, int limit);
     Map<String, WorkMeta> loadWorkMeta(Collection<String> workIds);

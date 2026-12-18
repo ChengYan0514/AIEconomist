@@ -21,6 +21,7 @@ public interface CausalBatchStore {
     record PublishedBlocks(UUID parseId, List<BlockExportRow> blocks) {}
     PublishedBlocks loadPublishedBlocks(String paperId);
     void lockPublication(String paperId, UUID runId);
+    void lockBatch(UUID batchId);
     boolean publishedAfterBatchStarted(UUID runId);
     boolean isPaperEligible(String paperId, String expectedWorkId, String expectedSourceId);
     void createBatch(UUID batchId, IngestionMode mode, ReviewPolicy reviewPolicy, String scopeJson, String configJson, List<RunRow> runs);
@@ -37,7 +38,11 @@ public interface CausalBatchStore {
     void markRunning(UUID runId, String inputHash, String engineRunId, RunStage stage);
     void updateProgress(UUID runId, RunStage stage, String metricsJson);
     void markPendingReview(UUID runId, String draftPayloadJson, String metricsJson);
-    void markPublishing(UUID runId, String metricsJson);
+    record PublicationIntent(String payloadHash, String actor, boolean expired) {}
+    List<RunRow> listPublishingRuns();
+    PublicationIntent publicationIntent(UUID runId);
+    void markPublishing(UUID runId, String metricsJson, String payloadHash, String actor);
+    void releasePublication(UUID runId, RunStatus status);
     void markSucceeded(UUID runId, String metricsJson);
     void markFailed(UUID runId, String errorCode, String errorMessage, String metricsJson);
     void dismissReview(UUID runId);

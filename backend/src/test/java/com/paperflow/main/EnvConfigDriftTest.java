@@ -66,6 +66,17 @@ class EnvConfigDriftTest {
         }
     }
 
+    @Test
+    void causalRefreshTimingsDocumentTheConfiguredDefaults() throws IOException {
+        Path root = findRepoRoot();
+        String yaml = Files.readString(root.resolve("backend/src/main/resources/application.yml"));
+        String example = Files.readString(root.resolve(".env.example"));
+        assertThat(yaml).contains("${PAPERFLOW_CAUSAL_REFRESH_IDLE_MS:10000}",
+                "${PAPERFLOW_CAUSAL_REFRESH_MAX_WAIT_MS:60000}");
+        assertThat(example.lines()).contains("# PAPERFLOW_CAUSAL_REFRESH_IDLE_MS=10000",
+                "# PAPERFLOW_CAUSAL_REFRESH_MAX_WAIT_MS=60000");
+    }
+
     private static void collectMatches(Path file, Pattern pattern, Set<String> target) throws IOException {
         Matcher matcher = pattern.matcher(Files.readString(file));
         while (matcher.find()) target.add(matcher.group(1));

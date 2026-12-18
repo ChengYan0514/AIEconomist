@@ -66,6 +66,9 @@
                       ON works.matched_work_id = pct.paper_id
                     GROUP BY pct.paper_id
                 </when>
+                <when test="claims.projected">
+                    SELECT work_id, claim_count::int FROM v2_causal_paper_stats
+                </when>
                 <otherwise>
                     SELECT work_id, claim_count::int AS claim_count
                     FROM unnest(

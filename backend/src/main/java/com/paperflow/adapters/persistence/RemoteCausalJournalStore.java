@@ -1,6 +1,7 @@
 package com.paperflow.adapters.persistence;
 
 import com.paperflow.causal.graph.CausalFactReader;
+import com.paperflow.causal.graph.CausalReadModelStore;
 import com.paperflow.paper.journal.JournalStore;
 import com.paperflow.paper.journal.JournalSummary;
 import com.paperflow.paper.journal.JournalYearStats;
@@ -9,21 +10,26 @@ import java.util.List;
 
 public final class RemoteCausalJournalStore implements JournalStore {
     private final JournalMapper mapper;
-    private final CausalFactReader causalFacts;
+    private final CausalPaperStatistics statistics;
 
     public RemoteCausalJournalStore(JournalMapper mapper, CausalFactReader causalFacts) {
+        this(mapper, causalFacts, null, true);
+    }
+
+    public RemoteCausalJournalStore(JournalMapper mapper, CausalFactReader causalFacts,
+                                    CausalReadModelStore projection, boolean separate) {
         this.mapper = mapper;
-        this.causalFacts = causalFacts;
+        this.statistics = new CausalPaperStatistics(causalFacts, projection, separate);
     }
 
     @Override
     public List<JournalSummary> listAll(String schema) {
-        return mapper.listAllWithClaims(schema, CausalClaimSnapshot.from(causalFacts));
+        return mapper.listAllWithClaims(schema, statistics.claims());
     }
 
     @Override
     public JournalSummary get(String schema, String sourceId) {
-        return mapper.getWithClaims(schema, sourceId, CausalClaimSnapshot.from(causalFacts));
+        return mapper.getWithClaims(schema, sourceId, statistics.claims());
     }
 
     @Override

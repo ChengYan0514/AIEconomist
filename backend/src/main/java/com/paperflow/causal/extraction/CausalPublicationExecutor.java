@@ -9,14 +9,20 @@ import com.paperflow.causal.model.CausalConflict;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.paperflow.causal.extraction.CausalExtractionModels.*;
 import com.paperflow.causal.graph.CausalReadModelRefresher;
+import com.paperflow.causal.model.ReviewPolicy;
 import com.paperflow.causal.model.RunStage;
 import com.paperflow.causal.model.RunStatus;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 public final class CausalPublicationExecutor {
+    private static final Logger LOG = LoggerFactory.getLogger(CausalPublicationExecutor.class);
     private final CausalBatchStore store;
     private final CausalFactWriter writer;
     private final CausalPayloadValidator validator;
@@ -83,28 +89,95 @@ public final class CausalPublicationExecutor {
 
     private void commit(UUID batchId, RunRow run, String expected, CausalPayloadValidator.ValidatedResult validated,
                         String actor, boolean reviewed) {
-        String metricsJson = writeJson(validated.metrics());
+        var previous = reviewed ? RunStatus.PENDING_REVIEW : RunStatus.RUNNING;
+        String metrics = writeJson(validated.metrics());
         transactions.executeWithoutResult(status -> {
-            store.lockPublication(run.paperId(), run.runId());
-            var latest = store.findRun(run.runId());
-            var expectedState = reviewed ? RunStatus.PENDING_REVIEW : RunStatus.RUNNING;
-            if (latest == null || latest.status() != expectedState) {
-                throw new CausalConflict("RUN_STATE_CHANGED", "因果抽取状态已变化");
-            }
-            if (!expected.equals(hashForRun(latest, verifyBlocks(latest)))) throw changed();
-            writer.checkNoLegacyDuplicates(run.workId(), validated.rows());
-            store.markPublishing(run.runId(), metricsJson);
-            emit(batchId, run, RunStatus.PUBLISHING, RunStage.PUBLISH, validated.metrics(), null);
-            var outcome = writer.publishIdempotently(run.runId(), run.workId(), validated.payloadHash(), validated.rows());
-            store.markSucceeded(run.runId(), metricsJson);
-            audit.record(actor, reviewed ? "CAUSAL_RUN_PUBLISHED_FROM_REVIEW" : "CAUSAL_RUN_PUBLISHED",
-                    "CAUSAL_RUN", run.runId().toString(), AuditOutcome.SUCCEEDED,
-                    Map.of("batchId", batchId.toString(), "workId", run.workId(),
-                            "claims", outcome.rowCount(), "alreadyApplied", outcome.alreadyApplied()));
+            lockInState(run, previous);
+            store.markPublishing(run.runId(), metrics, validated.payloadHash(), actor);
         });
-        store.finalizeBatchIfComplete(batchId);
-        emit(batchId, run, RunStatus.SUCCEEDED, RunStage.PUBLISH, validated.metrics(), null);
+        try {
+            transactions.executeWithoutResult(status -> {
+                var latest = lockInState(run, RunStatus.PUBLISHING);
+                if (!expected.equals(hashForRun(latest, verifyBlocks(latest)))) throw changed();
+                emit(batchId, run, RunStatus.PUBLISHING, RunStage.PUBLISH, validated.metrics(), null);
+                var outcome = writer.publishIdempotently(run.runId(), run.workId(), validated.payloadHash(), validated.rows());
+                confirm(run, metrics, actor, reviewed, outcome.rowCount(), outcome.alreadyApplied());
+            });
+        } catch (RuntimeException failure) {
+            releaseIfUncommitted(run, validated.payloadHash(), previous, failure);
+            throw failure;
+        }
         readModel.refreshAsync();
+        emit(batchId, run, RunStatus.SUCCEEDED, RunStage.PUBLISH, validated.metrics(), null);
+    }
+
+    private RunRow lockInState(RunRow run, RunStatus status) {
+        store.lockPublication(run.paperId(), run.runId());
+        var latest = store.findRun(run.runId());
+        if (latest == null || latest.status() != status) {
+            throw new CausalConflict("RUN_STATE_CHANGED", "因果抽取状态已变化");
+        }
+        return latest;
+    }
+
+    private void releaseIfUncommitted(RunRow run, String hash, RunStatus previous, RuntimeException original) {
+        try {
+            transactions.executeWithoutResult(status -> {
+                store.lockPublication(run.paperId(), run.runId());
+                var receipt = writer.findReceipt(run.runId());
+                if (receipt == null || !hash.equals(receipt.payloadHash()) || !run.workId().equals(receipt.workId())) {
+                    store.releasePublication(run.runId(), previous);
+                    store.finalizeBatchIfComplete(run.batchId());
+                }
+            });
+        } catch (RuntimeException recoveryError) {
+            original.addSuppressed(recoveryError);
+        }
+    }
+
+    void reconcilePublications(boolean startup) {
+        for (RunRow run : store.listPublishingRuns()) {
+            try {
+                if (Boolean.TRUE.equals(transactions.execute(status -> reconcile(run, startup)))) {
+                    readModel.refreshAsync();
+                }
+            } catch (RuntimeException error) {
+                LOG.warn("Publication confirmation pending for run {}", run.runId(), error);
+            }
+        }
+    }
+
+    private boolean reconcile(RunRow run, boolean startup) {
+        store.lockPublication(run.paperId(), run.runId());
+        var latest = store.findRun(run.runId());
+        if (latest == null || latest.status() != RunStatus.PUBLISHING) return false;
+        var intent = store.publicationIntent(run.runId());
+        var receipt = writer.findReceipt(run.runId());
+        boolean reviewed = store.findBatch(run.batchId()).reviewPolicy() == ReviewPolicy.MANUAL_REVIEW;
+        if (receipt != null) {
+            if (intent.payloadHash() != null) receipt.verify(run.workId(), intent.payloadHash());
+            confirm(latest, latest.metricsJson(), Objects.requireNonNullElse(intent.actor(), "system"),
+                    reviewed, receipt.rowCount(), true);
+            return true;
+        }
+        if (startup || intent.expired()) {
+            store.releasePublication(run.runId(), reviewed ? RunStatus.PENDING_REVIEW : RunStatus.RUNNING);
+            if (!reviewed) {
+                store.markFailed(run.runId(), "INTERRUPTED", "服务重启导致运行中断，可重试继续", latest.metricsJson());
+            }
+            store.finalizeBatchIfComplete(run.batchId());
+        }
+        return false;
+    }
+
+    private void confirm(RunRow run, String metrics, String actor, boolean reviewed, int count, boolean replay) {
+        store.lockBatch(run.batchId());
+        store.markSucceeded(run.runId(), metrics);
+        store.finalizeBatchIfComplete(run.batchId());
+        audit.record(actor, reviewed ? "CAUSAL_RUN_PUBLISHED_FROM_REVIEW" : "CAUSAL_RUN_PUBLISHED",
+                "CAUSAL_RUN", run.runId().toString(), AuditOutcome.SUCCEEDED,
+                Map.of("batchId", run.batchId().toString(), "workId", run.workId(),
+                        "claims", count, "alreadyApplied", replay));
     }
 
     private static CausalConflict changed() {

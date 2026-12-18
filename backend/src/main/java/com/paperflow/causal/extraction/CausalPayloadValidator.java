@@ -72,20 +72,22 @@ public final class CausalPayloadValidator {
                 originalMetrics != null ? originalMetrics.tokensUsed() : 0,
                 originalMetrics != null ? originalMetrics.modelVersions() : List.of()
         );
-        String payloadHash = digest("SHA-256", workId + "::" + rows.size() + "::" + System.currentTimeMillis());
+        String payloadHash = hashJson(List.of(workId, rows));
         return new ValidatedResult(rows, payloadHash, metrics);
     }
-
     public String inputHash(String paperId, String workId, String sourceId, List<BlockExportRow> blocks) {
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("paperId", paperId);
+        canonical.put("workId", workId);
+        canonical.put("sourceId", sourceId);
+        canonical.put("blocks", blocks);
+        return hashJson(canonical);
+    }
+    private String hashJson(Object payload) {
         try {
-            Map<String, Object> canonical = new LinkedHashMap<>();
-            canonical.put("paperId", paperId);
-            canonical.put("workId", workId);
-            canonical.put("sourceId", sourceId);
-            canonical.put("blocks", blocks);
-            return digest("SHA-256", json.writeValueAsString(canonical));
+            return digest("SHA-256", json.writeValueAsString(payload));
         } catch (Exception error) {
-            throw new IllegalStateException("Cannot hash causal input blocks", error);
+            throw new IllegalStateException("Cannot hash causal payload", error);
         }
     }
 

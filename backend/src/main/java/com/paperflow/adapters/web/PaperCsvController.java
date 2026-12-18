@@ -2,6 +2,7 @@ package com.paperflow.adapters.web;
 
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
+import com.paperflow.causal.model.CausalUnavailable;
 import com.paperflow.paper.manage.PaperService;
 import com.paperflow.paper.model.PaperCsvRow;
 import com.paperflow.vector.VectorSearchService;
@@ -97,6 +98,14 @@ public class PaperCsvController {
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, null);
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiErrors.Error("EXPORT_BUSY", "CSV 导出正在处理，请稍后重试"));
+    }
+
+    @ExceptionHandler(CausalUnavailable.class)
+    ResponseEntity<ApiErrors.Error> causalUnavailable(CausalUnavailable error,
+                                                      HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, null);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_JSON)
+                .body(new ApiErrors.Error(error.code(), error.getMessage()));
     }
 
     private static final class ExportBusy extends RuntimeException {}

@@ -8,6 +8,7 @@ import com.paperflow.adapters.persistence.JdbcCausalFactReader;
 import com.paperflow.adapters.persistence.JdbcCausalFactWriter;
 import com.paperflow.adapters.persistence.JdbcCausalOverview;
 import com.paperflow.adapters.persistence.JdbcCausalReadModelStore;
+import com.paperflow.adapters.persistence.JdbcCausalProjectionSource;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.causal.extraction.*;
 import com.paperflow.causal.graph.CausalFactReader;
@@ -15,6 +16,8 @@ import com.paperflow.causal.graph.CausalGraphService;
 import com.paperflow.causal.graph.CausalOverview;
 import com.paperflow.causal.graph.CausalReadModelRefresher;
 import com.paperflow.causal.graph.CausalReadModelStore;
+import com.paperflow.causal.graph.CausalProjectionSource;
+import com.paperflow.causal.graph.CausalRefreshSchedule;
 import com.paperflow.causal.graph.StwVocabulary;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -27,14 +30,15 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
-import java.util.concurrent.Executors;
+import java.time.Duration;
 
 @Configuration(proxyBeanMethods = false)
 class CausalConfiguration {
-    record CausalDatabase(DataSource dataSource, TransactionTemplate transactions, boolean owned) implements AutoCloseable {
+    record CausalDatabase(DataSource dataSource, TransactionTemplate transactions, HikariDataSource writes)
+            implements AutoCloseable {
         @Override
         public void close() {
-            if (owned && dataSource instanceof HikariDataSource hikari) hikari.close();
+            writes.close();
         }
     }
 
@@ -46,15 +50,19 @@ class CausalConfiguration {
             @Value("${spring.datasource.password:}") String mainPass,
             @Value("${paperflow.causal.db-pool-size}") int poolSize
     ) {
-        if (!causal.hasSeparateDatasource()) return new CausalDatabase(primary, primaryTx, false);
+        boolean separate = causal.hasSeparateDatasource();
         HikariConfig cfg = new HikariConfig();
-        cfg.setJdbcUrl(resolveCausalUrl(causal, mainUrl));
+        cfg.setJdbcUrl(separate ? resolveCausalUrl(causal, mainUrl) : mainUrl);
         cfg.setUsername(causal.dbUser().isBlank() ? mainUser : causal.dbUser());
-        cfg.setPassword(causal.dbPassword().isBlank() ? mainPass : causal.dbPassword());
+        cfg.setPassword(!separate || causal.dbPassword().isBlank() ? mainPass : causal.dbPassword());
         cfg.setMaximumPoolSize(poolSize);
         cfg.setPoolName("causal-pool");
-        var ds = new HikariDataSource(cfg);
-        return new CausalDatabase(ds, new TransactionTemplate(new DataSourceTransactionManager(ds)), true);
+        cfg.setInitializationFailTimeout(-1);
+        cfg.setMinimumIdle(0);
+        var facts = new HikariDataSource(cfg);
+        return separate
+                ? new CausalDatabase(facts, new TransactionTemplate(new DataSourceTransactionManager(facts)), facts)
+                : new CausalDatabase(primary, primaryTx, facts);
     }
 
     @Bean
@@ -75,15 +83,18 @@ class CausalConfiguration {
     }
 
     @Bean
+    CausalProjectionSource causalProjectionSource(CausalDatabase database) {
+        return new JdbcCausalProjectionSource(new JdbcTemplate(database.dataSource()), database.transactions());
+    }
+
+    @Bean
     CausalReadModelRefresher causalReadModelRefresher(
-            CausalFactReader facts, CausalReadModelStore store, ObjectMapper json, CausalProperties causal
+            CausalProjectionSource source, CausalReadModelStore store, ObjectMapper json, CausalProperties causal,
+            @Value("${paperflow.causal.refresh-idle-ms}") long idleMs,
+            @Value("${paperflow.causal.refresh-max-wait-ms}") long maxWaitMs
     ) {
-        var executor = Executors.newSingleThreadExecutor(task -> {
-            Thread t = new Thread(task, "causal-readmodel-refresher");
-            t.setDaemon(true);
-            return t;
-        });
-        return new CausalReadModelRefresher(facts, store, json, causal.cacheTtl(), executor);
+        var timing = new CausalRefreshSchedule.Timing(Duration.ofMillis(idleMs), Duration.ofMillis(maxWaitMs));
+        return new CausalReadModelRefresher(source, store, json, causal.cacheTtl(), timing);
     }
 
     @Bean
@@ -113,7 +124,8 @@ class CausalConfiguration {
 
     @Bean
     CausalFactWriter causalFactWriter(CausalDatabase causalDb) {
-        return new JdbcCausalFactWriter(new JdbcTemplate(causalDb.dataSource()), causalDb.transactions());
+        return new JdbcCausalFactWriter(new JdbcTemplate(causalDb.writes()),
+                new TransactionTemplate(new DataSourceTransactionManager(causalDb.writes())));
     }
 
     @Bean
@@ -161,7 +173,7 @@ class CausalConfiguration {
     ApplicationRunner causalStartupRunner(CausalBatchRunner runner, CausalReadModelRefresher refresher) {
         return args -> {
             runner.reconcileOnStartup();
-            refresher.ensureReadyAsync();
+            refresher.start(runner::reconcilePublications);
         };
     }
 

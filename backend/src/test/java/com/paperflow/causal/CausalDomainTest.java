@@ -117,7 +117,6 @@ class CausalDomainTest {
 
         assertThatThrownBy(() -> validator.parseAndValidate("W999", validJson))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("INVALID_RESULT");
-
         var edited = validator.parseAndValidateEditedClaims("W123", List.of(
                 new EditableClaimItem("c1", "Minimum Wage", "Employment", "", " ", true, "NA", "", null, "certain", null, "Long verbatim quote")
         ), RunMetrics.empty());
@@ -128,4 +127,18 @@ class CausalDomainTest {
         assertThat(edited.rows().get(0).causalInferenceMethod()).isEqualTo("Do not know");
         assertThat(edited.rows().get(0).evidence()).isEqualTo("Long verbatim quote");
     }
+    @Test
+    void manualReviewDigestIdentifiesTheReviewedPayload() {
+        var validator = new CausalPayloadValidator(json);
+        var claim = new EditableClaimItem("c1", "Cause", "Effect", "positive", "causal",
+                true, "RCT", null, null, null, null, "Reviewed evidence");
+        var edited = new EditableClaimItem("c1", "Cause", "Effect", "positive", "causal",
+                true, "RCT", null, null, null, null, "Corrected evidence");
+        var first = validator.parseAndValidateEditedClaims("W1", List.of(claim), RunMetrics.empty());
+        assertThat(validator.parseAndValidateEditedClaims("W1", List.of(claim), RunMetrics.empty()).payloadHash())
+                .isEqualTo(first.payloadHash());
+        assertThat(validator.parseAndValidateEditedClaims("W1", List.of(edited), RunMetrics.empty()).payloadHash())
+                .isNotEqualTo(first.payloadHash());
+    }
+
 }

@@ -80,5 +80,9 @@ public final class CausalGraphModels {
             String workId, String paperId, String title, Integer publicationYear, String sourceName, long claimRecordCount
     ) {}
 
+    public record ProjectionStatus(boolean sourceAvailable, Long sourceRevision, Long appliedRevision,
+                                   long targetTopicVersion, Long appliedTopicVersion, Long revisionLag,
+                                   Instant refreshedAt, boolean pending, boolean refreshing, int consecutiveFailures) {}
+
     public record RefreshResult(long revision, long indexedEdges, Instant refreshedAt) {}
 }

@@ -37,6 +37,9 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
         jdbc.queryForList("SELECT run_id FROM v2_causal_run WHERE run_id = ? FOR UPDATE", UUID.class, runId);
     }
 
+    @Override public void lockBatch(UUID batchId) {
+        jdbc.queryForList("SELECT batch_id FROM v2_causal_batch WHERE batch_id = ? FOR UPDATE", UUID.class, batchId);
+    }
     @Override public boolean publishedAfterBatchStarted(UUID runId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (
@@ -94,7 +97,7 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
 
     @Override
     public List<RunRow> listInterruptedRuns() {
-        return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE status IN ('RUNNING','PUBLISHING')", RUN_ROW);
+        return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE status = 'RUNNING'", RUN_ROW);
     }
 
     @Override
@@ -116,20 +119,45 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
     }
 
     @Override
-    public void markPublishing(UUID runId, String metricsJson) {
-        jdbc.update("UPDATE v2_causal_run SET status = 'PUBLISHING', stage = 'PUBLISH', metrics = CAST(? AS jsonb), updated_at = now() WHERE run_id = ? AND status IN ('RUNNING', 'PENDING_REVIEW')",
-                metricsJson, runId);
+    public List<RunRow> listPublishingRuns() {
+        return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE status = 'PUBLISHING'", RUN_ROW);
+    }
+
+    @Override
+    public PublicationIntent publicationIntent(UUID runId) {
+        return jdbc.queryForObject("""
+                SELECT publication_hash, publication_actor, updated_at < clock_timestamp() - interval '1 minute'
+                FROM v2_causal_run WHERE run_id = ?
+                """, (rs, i) -> new PublicationIntent(rs.getString(1), rs.getString(2), rs.getBoolean(3)), runId);
+    }
+
+    @Override
+    public void markPublishing(UUID runId, String metricsJson, String payloadHash, String actor) {
+        jdbc.update("""
+                UPDATE v2_causal_run SET status = 'PUBLISHING', stage = 'PUBLISH', metrics = CAST(? AS jsonb),
+                    publication_hash = ?, publication_actor = ?, updated_at = now()
+                WHERE run_id = ? AND status IN ('RUNNING', 'PENDING_REVIEW')
+                """, metricsJson, payloadHash, actor, runId);
+    }
+    @Override
+    public void releasePublication(UUID runId, RunStatus status) {
+        jdbc.update("""
+                UPDATE v2_causal_run r SET status = CASE WHEN b.cancelled THEN 'CANCELLED' ELSE ? END,
+                    publication_hash = NULL, publication_actor = NULL, updated_at = now(),
+                    finished_at = CASE WHEN b.cancelled THEN now() ELSE r.finished_at END
+                FROM v2_causal_batch b WHERE b.batch_id = r.batch_id AND r.run_id = ? AND r.status = 'PUBLISHING'
+                """, status.name(), runId);
     }
 
     @Override
     public void markSucceeded(UUID runId, String metricsJson) {
-        jdbc.update("UPDATE v2_causal_run SET status = 'SUCCEEDED', stage = 'PUBLISH', metrics = CAST(? AS jsonb), error_code = NULL, error_message = NULL, updated_at = now(), finished_at = now() WHERE run_id = ? AND status = 'PUBLISHING'",
+        jdbc.update("UPDATE v2_causal_run SET status = 'SUCCEEDED', stage = 'PUBLISH', publication_hash = NULL, publication_actor = NULL, metrics = CAST(? AS jsonb), error_code = NULL, error_message = NULL, updated_at = now(), finished_at = now() WHERE run_id = ? AND status = 'PUBLISHING'",
                 metricsJson, runId);
     }
 
     @Override
     public void markFailed(UUID runId, String errorCode, String errorMessage, String metricsJson) {
-        jdbc.update("UPDATE v2_causal_run SET status = CASE WHEN status = 'SKIPPED' THEN 'SKIPPED' ELSE 'FAILED' END, error_code = ?, error_message = ?, metrics = CAST(? AS jsonb), updated_at = now(), finished_at = now() WHERE run_id = ?",
+        jdbc.update("UPDATE v2_causal_run SET status = CASE WHEN status = 'SKIPPED' THEN 'SKIPPED' ELSE 'FAILED' END, error_code = ?, error_message = ?, metrics = CAST(? AS jsonb), updated_at = now(), finished_at = now() WHERE run_id = ? AND status NOT IN ('PUBLISHING', 'SUCCEEDED', 'CANCELLED')",
                 errorCode, errorMessage, metricsJson, runId);
     }
 
@@ -160,7 +188,6 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
                   AND NOT EXISTS (SELECT 1 FROM v2_causal_run r WHERE r.batch_id = b.batch_id AND r.status IN ('QUEUED','RUNNING','PENDING_REVIEW','PUBLISHING'))
                 """, batchId);
     }
-
     @Override
     public List<RunReviewDraft> listPendingReviewDrafts(UUID batchId) {
         return query.listPendingReviewDrafts(batchId);

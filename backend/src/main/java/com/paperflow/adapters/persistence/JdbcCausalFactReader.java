@@ -1,8 +1,10 @@
 package com.paperflow.adapters.persistence;
 
 import com.paperflow.causal.graph.CausalFactReader;
+import com.paperflow.causal.model.CausalUnavailable;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.Collection;
 import java.util.List;
 
 import static com.paperflow.adapters.persistence.CausalFactSql.*;
@@ -14,8 +16,12 @@ public final class JdbcCausalFactReader implements CausalFactReader {
 
     @Override
     public long datasetRevision() {
-        Boolean exists = jdbc.queryForObject("SELECT to_regclass('causal_dataset_revision') IS NOT NULL", Boolean.class);
-        if (!Boolean.TRUE.equals(exists)) return 0L;
+        int tables = jdbc.queryForObject("""
+                SELECT (to_regclass('causal_dataset_revision') IS NOT NULL)::int
+                  + 2 * (to_regclass('claim_table') IS NOT NULL AND to_regclass('paper_claim_table') IS NOT NULL)::int
+                """, Integer.class);
+        if (tables < 2) throw new CausalUnavailable("CAUSAL_DB_UNAVAILABLE", "因果事实表暂不可用");
+        if (tables == 2) return 0L;
         List<Long> rows = jdbc.queryForList("SELECT revision FROM causal_dataset_revision WHERE id = 1", Long.class);
         return rows.isEmpty() ? 0L : rows.get(0);
     }
@@ -45,11 +51,20 @@ public final class JdbcCausalFactReader implements CausalFactReader {
 
     @Override
     public List<EdgeProjectionRow> listAllEdgeProjections() {
-        return jdbc.query(EDGE_SQL + " GROUP BY ct.claim_id, ct.cause_standard, ct.effect_standard "
+        return edgeProjections("", new Object[0]);
+    }
+
+    List<EdgeProjectionRow> listEdgeProjections(Collection<Long> claimIds) {
+        if (claimIds.isEmpty()) return List.of();
+        return edgeProjections(" WHERE ct.claim_id = ANY(?) ", bigintArray(claimIds));
+    }
+
+    private List<EdgeProjectionRow> edgeProjections(String predicate, Object... args) {
+        return jdbc.query(EDGE_SQL + predicate + " GROUP BY ct.claim_id, ct.cause_standard, ct.effect_standard "
                 + "ORDER BY COUNT(*) DESC, COUNT(DISTINCT pct.paper_id) DESC, ct.claim_id ASC",
                 (rs, i) -> new EdgeProjectionRow(rs.getLong(1), rs.getString(2), rs.getString(3),
                         rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8),
-                        rs.getLong(9), rs.getLong(10), stringList(rs, 12)));
+                        rs.getLong(9), rs.getLong(10), stringList(rs, 12)), args);
     }
 
     @Override
