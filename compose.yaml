@@ -30,6 +30,51 @@ services:
       start_period: 120s
       retries: 6
 
+  mineru-multiprocess:
+    image: nsfc-mineru-production:4.1.3-v2
+    pull_policy: never
+    profiles: ["mineru-multiprocess"]
+    restart: "no"
+    init: true
+    stop_grace_period: 25s
+    ports:
+      - "127.0.0.1:${PAPERFLOW_MINERU_MULTIPROCESS_PORT:-18005}:8000"
+    environment:
+      MINERU_MODEL_SOURCE: local
+      PYTHONDONTWRITEBYTECODE: "1"
+      MINERU_WORKERS: ${PAPERFLOW_MINERU_WORKERS:-1}
+      MINERU_WORKER_CONCURRENCY: ${PAPERFLOW_MINERU_WORKER_CONCURRENCY:-1}
+      MINERU_STARTUP_SECONDS: ${PAPERFLOW_MINERU_STARTUP_SECONDS:-600}
+      MINERU_SAMPLE_PDF: ${PAPERFLOW_MINERU_SAMPLE_PDF:-}
+      MINERU_PATCH_COMPACT_JSON: ${PAPERFLOW_MINERU_PATCH_COMPACT_JSON:-0}
+      MINERU_PATCH_ZIP_STORED: ${PAPERFLOW_MINERU_PATCH_ZIP_STORED:-0}
+      MINERU_PATCH_OUTPUT_WHITELIST: ${PAPERFLOW_MINERU_PATCH_OUTPUT_WHITELIST:-0}
+      MINERU_PATCH_OPENCV_RESIZE: ${PAPERFLOW_MINERU_PATCH_OPENCV_RESIZE:-0}
+      MINERU_PATCH_LAYOUT_BATCH: ${PAPERFLOW_MINERU_PATCH_LAYOUT_BATCH:-0}
+      MINERU_PATCH_FINGERPRINT: ${PAPERFLOW_MINERU_PATCH_FINGERPRINT:-}
+    volumes:
+      - ./scripts/mineru:/opt/paperflow/paperflow_mineru:ro
+      - ${PAPERFLOW_MINERU_SAMPLE_DIR:-./scripts/mineru}:/samples:ro
+    working_dir: /opt/paperflow
+    entrypoint: ["python3", "-m", "paperflow_mineru.supervisor"]
+    ipc: host
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${PAPERFLOW_MINERU_GPU:-0}"]
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python3", "-m", "paperflow_mineru.probe"]
+      interval: 10s
+      timeout: 15s
+      start_period: ${PAPERFLOW_MINERU_STARTUP_SECONDS:-600}s
+      retries: 6
+
   causal-engine:
     build: ./causal-engine
     restart: unless-stopped

@@ -36,6 +36,7 @@ import com.paperflow.paper.journal.JournalService;
 import com.paperflow.paper.journal.JournalStore;
 import com.paperflow.paper.manage.PaperService;
 import com.paperflow.paper.manage.PaperStore;
+import com.paperflow.settings.ServiceSettingsService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -70,9 +71,11 @@ class WorkspaceConfiguration {
     }
 
     @Bean
-    PdfParser pdfParser(FileStorage files, ObjectMapper json, com.paperflow.settings.ServiceSettingsService settings,
-                        WorkspaceProperties config, @Value("${paperflow.mineru-deployment-version}") String version) {
-        return new MineruTasks(files, json, () -> settings.current().mineru(), new MineruDeployment(config.mineruUrl(), version));
+    PdfParser pdfParser(FileStorage files, ObjectMapper json, ServiceSettingsService settings,
+                        WorkspaceProperties config, MineruProperties mineru) {
+        return new MineruTasks(files, json, () -> settings.current().mineru(),
+                new MineruDeployment(config.mineruUrl(), mineru.mineruDeploymentVersion(), mineru.mineruInstanceId()),
+                mineru.mineruBatchSize(), mineru.mineruConnectTimeout(), mineru.mineruPollTimeout(), mineru.mineruTransferTimeout());
     }
 
     @Bean
@@ -162,8 +165,9 @@ class WorkspaceConfiguration {
 
     @Bean
     JobRunner jobRunner(JobStore jobs, JobWorker worker, JobAudit audit, TransactionTemplate transactions,
-                        WorkspaceProperties config, ParseStorage storage) {
-        return new JobRunner(jobs, worker, audit, transactions, config.mineruTimeout(), storage::canStage);
+                        MineruProperties mineru, ParseStorage storage, ServiceSettingsService settings) {
+        return new JobRunner(jobs, worker, audit, transactions, () -> settings.current().mineru().timeout(),
+                storage::canStage, mineru.mineruInFlight());
     }
 
     @Bean

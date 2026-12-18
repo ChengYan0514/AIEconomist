@@ -9,7 +9,6 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -23,8 +22,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 final class WorkspaceFixture implements AutoCloseable {
     static final String PDF = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n";
@@ -146,7 +143,7 @@ final class WorkspaceFixture implements AutoCloseable {
                 acceptUpload(exchange);
             } else if (path.endsWith("/content")) {
                 resultGate.run();
-                respond(exchange, zip("structured_content.json", malformedResult ? "[]" : """
+                respond(exchange, FixtureZip.zip("structured_content.json", malformedResult ? "[]" : """
                         {"pages":[{"page_idx":0,"blocks":[{"type":"text","content":"Parsed body"}]},
                         {"page_idx":3,"blocks":[{"type":"paragraph_title","level":2,"content":"Results"},
                         {"type":"table","bbox":[10,20,30,40],"content":"<table></table>",
@@ -165,16 +162,17 @@ final class WorkspaceFixture implements AutoCloseable {
     }
 
     private void createTask(HttpExchange exchange) throws IOException {
-        String manifest = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        if (!manifest.contains("\"file_name\":") || !manifest.contains("\"bytes\":" + PDF.length())) {
+        var file = new com.fasterxml.jackson.databind.ObjectMapper().readTree(exchange.getRequestBody()).path("files").path(0);
+        String name = file.path("file_name").asText();
+        if (!name.matches("[a-zA-Z0-9_.-]+") || file.path("bytes").asLong() != PDF.length()) {
             exchange.sendResponseHeaders(400, -1);
             return;
         }
         String id = "fixture-" + task.incrementAndGet();
         respond(exchange, ("""
-                {"task_id":"%s","status":"waiting-file","files":[{"file_id":"file-%s","status":"waiting-file",
+                {"task_id":"%s","status":"waiting-file","files":[{"file_name":"%s","file_id":"file-%s","status":"waiting-file",
                 "upload":{"url":"/v1/tasks/%s/uploads/file-%s","headers":{"Content-Type":"application/octet-stream"}}}]}
-                """.formatted(id, id, id, id)).getBytes(StandardCharsets.UTF_8));
+                """.formatted(id, name, id, id, id)).getBytes(StandardCharsets.UTF_8));
     }
 
     private void acceptUpload(HttpExchange exchange) throws IOException {
@@ -187,18 +185,7 @@ final class WorkspaceFixture implements AutoCloseable {
         exchange.sendResponseHeaders(200, -1);
     }
 
-    static byte[] zip(String... entries) throws IOException {
-        var output = new ByteArrayOutputStream();
-        try (var zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
-            for (int index = 0; index < entries.length; index += 2) {
-                zip.putNextEntry(new ZipEntry(entries[index]));
-                zip.write(entries[index + 1].getBytes(StandardCharsets.UTF_8));
-                zip.closeEntry();
-            }
-        }
-        return output.toByteArray();
-    }
-
+    static byte[] zip(String... entries) throws IOException { return FixtureZip.zip(entries); }
     private void respond(HttpExchange exchange, byte[] bytes) throws IOException {
         exchange.sendResponseHeaders(200, bytes.length);
         exchange.getResponseBody().write(bytes);

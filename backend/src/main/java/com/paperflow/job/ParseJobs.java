@@ -9,9 +9,13 @@ import com.paperflow.job.JobExecution.Outcome;
 import com.paperflow.paper.model.PaperConflict;
 
 import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class ParseJobs {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ParseJobs.class);
     private static final String PIPELINE = "atomic-parse-publish-v1";
     private final JobStore jobs;
     private final JobJson json;
@@ -35,20 +39,70 @@ public final class ParseJobs {
         return new Input(PIPELINE, profile.parserFingerprint(), profile.serviceIdentity());
     }
 
-    void run(ClaimedJob claim) {
-        execution.run(claim, () -> parse(claim.item(), claim.username()));
+    void run(List<ClaimedJob> claims) {
+        var pending = new LinkedHashMap<ClaimedJob, AtomicParse.Pending>();
+        var settled = ConcurrentHashMap.<ClaimedJob>newKeySet();
+        try {
+            for (var claim : claims) {
+                if (Thread.currentThread().isInterrupted()) break;
+                execute(claim, () -> {
+                    var prepared = prepare(claim.item(), claim.username());
+                    if (prepared != null) pending.put(claim, prepared);
+                });
+            }
+            parser.parse(pending.entrySet().stream().map(entry -> entry.getValue().input().apply(
+                    (error, deadline) -> {
+                        try {
+                            complete(entry.getKey(), entry.getValue(), error, deadline);
+                        } finally {
+                            close(entry.getValue());
+                            settled.add(entry.getKey());
+                        }
+                    })).toList());
+        } catch (InterruptedException stopped) {
+            pending.keySet().stream().filter(claim -> !settled.contains(claim)).forEach(claim ->
+                    execute(claim, () -> { throw stopped; }));
+            Thread.currentThread().interrupt();
+        } finally {
+            pending.forEach((claim, item) -> { if (!settled.contains(claim)) close(item); });
+        }
     }
 
-    private void parse(JobItem item, String actor) throws IOException, InterruptedException {
+    private void complete(ClaimedJob claim, AtomicParse.Pending item, Exception error, long deadline) {
+        execute(claim, () -> {
+            if (error instanceof IOException io) throw io;
+            if (error instanceof InterruptedException interrupted) throw interrupted;
+            if (error instanceof RuntimeException failure) throw failure;
+            item.publish().run(deadline);
+        });
+    }
+
+    private void execute(ClaimedJob claim, JobExecution.Action action) {
+        try {
+            execution.run(claim, action);
+        } catch (RuntimeException failure) {
+            LOG.error("Could not record parse outcome for {}", claim.jobId(), failure);
+        }
+    }
+
+    private void close(AtomicParse.Pending item) {
+        try {
+            item.close();
+        } catch (IOException | RuntimeException error) {
+            LOG.warn("Could not close parse staging directory", error);
+        }
+    }
+
+    private AtomicParse.Pending prepare(JobItem item, String actor) throws IOException {
         var input = json.read(item.input(), Input.class);
         if (!PIPELINE.equals(input.pipelineVersion())) {
             throw new PaperConflict("PARSE_PIPELINE_UNVERSIONED", "此解析任务来自旧流程，请使用新流程重试");
         }
         Profile profile = new Profile(input.parserFingerprint(), input.serviceIdentity());
-        boolean completed = atomic.run(item.paperId(), item.fileRevision(), profile, new AtomicParse.Execution(
+        return atomic.prepare(item.paperId(), item.fileRevision(), profile, new AtomicParse.Execution(
                 () -> execution.fence(item), key -> previous(item, profile, key),
-                (key, task) -> checkpoint(item, profile, key, task), result -> finish(item, actor, result)));
-        if (!completed && jobs.deferParse(item.jobId(), item.sequence()) != 1) throw JobExecution.expired();
+                (key, task) -> checkpoint(item, profile, key, task), result -> finish(item, actor, result),
+                () -> { if (jobs.deferParse(item.jobId(), item.sequence()) != 1) throw JobExecution.expired(); }));
     }
 
     private ParseTask previous(JobItem item, Profile profile, CacheKey key) {

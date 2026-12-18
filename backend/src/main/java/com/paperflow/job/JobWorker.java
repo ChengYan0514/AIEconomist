@@ -17,8 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import static com.paperflow.job.JobExecution.expired;
-
 public final class JobWorker {
     private static final Logger log = LoggerFactory.getLogger(JobWorker.class);
     private final JobStore jobs;
@@ -48,7 +46,7 @@ public final class JobWorker {
             return;
         }
         if (kind == JobKind.PARSE) {
-            batch.forEach(parsing::run);
+            parsing.run(batch);
             return;
         }
         for (var claim : batch) {

@@ -18,8 +18,15 @@ final class MineruBodyDeadline implements AutoCloseable {
             var timeout = timeouts.schedule(() -> closeTimedOut(input), deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
             try {
                 T decoded = reader.read(input);
-                if (System.nanoTime() >= deadline) throw new HttpTimeoutException("等待 MinerU 响应体超时");
+                MineruHttp.remaining(deadline);
                 return decoded;
+            } catch (IOException error) {
+                if (System.nanoTime() >= deadline && !(error instanceof HttpTimeoutException)) {
+                    var expired = new HttpTimeoutException("等待 MinerU 响应体超时");
+                    expired.initCause(error);
+                    throw expired;
+                }
+                throw error;
             } finally {
                 timeout.cancel(false);
             }

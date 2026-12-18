@@ -37,40 +37,42 @@ public final class AtomicParse {
         this.transactions = transactions;
     }
 
-    public boolean run(String id, long revision, Profile profile, Execution execution) throws IOException, InterruptedException {
+    public Pending prepare(String id, long revision, Profile profile, Execution execution) throws IOException {
         if (!profile.equals(parser.profile())) throw new PaperConflict("PARSER_CHANGED", "解析配置已变化，请重试");
+        long started = System.nanoTime();
         Paper paper = papers.get(id);
         requireOriginal(paper, revision);
         var key = new CacheKey(originalHash(paper), profile.parserFingerprint());
         UUID source = text.cachedArtifact(key);
-        if (source != null) {
-            reuse(paper, key, source, execution);
-            return true;
+        if (source == null) {
+            var lease = cache.tryAcquire(key);
+            if (lease != null) return stage(paper, key, profile, lease, started, execution);
+            source = text.cachedArtifact(key);
         }
-        try (var lease = cache.tryAcquire(key)) {
-            if (lease != null) {
-                parse(paper, key, profile, lease, execution);
-                return true;
-            }
-        }
-        source = text.cachedArtifact(key);
-        if (source == null) return false;
-        reuse(paper, key, source, execution);
-        return true;
+        if (source == null) execution.deferred().run();
+        else reuse(paper, key, source, execution);
+        return null;
     }
 
-    private void parse(Paper paper, CacheKey key, Profile profile, ParseCache.Lease lease, Execution execution)
-            throws IOException, InterruptedException {
-        try (var draft = storage.stage(paper, key)) {
-            parser.parse(paper, draft.artifact(), profile, execution.previous().apply(key),
-                    task -> transactions.executeWithoutResult(status -> {
-                        execution.fence().run();
-                        lease.fence();
-                        execution.checkpoint().accept(key, task);
-                    }));
-            var blocks = content.read(draft.artifact());
-            var sealed = draft.seal(blocks);
-            commit(paper, key, sealed, blocks, null, lease, execution);
+    private Pending stage(Paper paper, CacheKey key, Profile profile, ParseCache.Lease lease, long started,
+                          Execution execution) throws IOException {
+        try {
+            var previous = execution.previous().apply(key);
+            var draft = storage.stage(paper, key);
+            Consumer<ParseTask> remember = task -> transactions.executeWithoutResult(status -> {
+                execution.fence().run();
+                lease.fence();
+                execution.checkpoint().accept(key, task);
+            });
+            return new Pending(draft, lease, completion -> new PdfParser.Input(paper, draft.artifact(), profile,
+                    previous, started, remember, completion), deadline -> {
+                var blocks = content.read(draft.artifact());
+                var sealed = draft.seal(blocks);
+                commit(paper, key, sealed, blocks, null, lease, execution, deadline);
+            });
+        } catch (IOException | RuntimeException error) {
+            lease.close();
+            throw error;
         }
     }
 
@@ -87,7 +89,7 @@ public final class AtomicParse {
         }
         try (var draft = storage.stage(paper, key)) {
             var sealed = draft.copy(source, blocks);
-            commit(paper, key, sealed, blocks, id, null, execution);
+            commit(paper, key, sealed, blocks, id, null, execution, 0);
         }
     }
 
@@ -115,14 +117,22 @@ public final class AtomicParse {
     }
 
     private void commit(Paper paper, CacheKey key, ParseArtifact artifact, List<ContentBlock> blocks, UUID copyFrom,
-                        ParseCache.Lease lease, Execution execution) {
+                        ParseCache.Lease lease, Execution execution, long deadline) {
         transactions.executeWithoutResult(status -> {
             fence(paper, key, execution);
             if (lease != null) lease.fence();
+            requireTime(deadline);
             publication.publish(artifact, blocks, copyFrom, false);
             if (lease != null) lease.complete(artifact.parseId());
             execution.finished().accept(new Result(artifact.parseId(), copyFrom != null, false));
+            requireTime(deadline);
         });
+    }
+
+    private static void requireTime(long deadline) {
+        if (deadline != 0 && deadline - System.nanoTime() <= 0) {
+            throw new PaperConflict("PARSE_DEADLINE", "解析已超过整篇截止时间，可重试以继续查询");
+        }
     }
 
     private void fence(Paper paper, CacheKey key, Execution execution) {
@@ -157,6 +167,17 @@ public final class AtomicParse {
     }
 
     public record Execution(Runnable fence, Function<CacheKey, ParseTask> previous, BiConsumer<CacheKey, ParseTask> checkpoint,
-                            Consumer<Result> finished) {}
+                            Consumer<Result> finished, Runnable deferred) {}
+    public record Pending(ParseStorage.Draft draft, ParseCache.Lease lease,
+                          Function<PdfParser.Completion, PdfParser.Input> input, Publish publish) implements AutoCloseable {
+        @Override public void close() throws IOException {
+            try (lease) {
+                draft.close();
+            }
+        }
+    }
+    @FunctionalInterface public interface Publish {
+        void run(long deadline) throws IOException;
+    }
     public record Result(UUID parseId, boolean cacheHit, boolean skipped) {}
 }

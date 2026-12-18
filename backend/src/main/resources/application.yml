@@ -43,6 +43,12 @@ paperflow:
   mineru-url: ${PAPERFLOW_MINERU_URL:http://127.0.0.1:${PAPERFLOW_MINERU_PORT:18002}}
   mineru-tier: ${PAPERFLOW_MINERU_TIER:}
   mineru-deployment-version: ${PAPERFLOW_MINERU_DEPLOYMENT_VERSION:}
+  mineru-instance-id: ${PAPERFLOW_MINERU_INSTANCE_ID:}
+  mineru-batch-size: ${PAPERFLOW_MINERU_BATCH_SIZE:1}
+  mineru-in-flight: ${PAPERFLOW_MINERU_IN_FLIGHT:1}
+  mineru-connect-timeout: ${PAPERFLOW_MINERU_CONNECT_TIMEOUT:PT10S}
+  mineru-poll-timeout: ${PAPERFLOW_MINERU_POLL_TIMEOUT:PT15S}
+  mineru-transfer-timeout: ${PAPERFLOW_MINERU_TRANSFER_TIMEOUT:PT10M}
   mineru-timeout: ${PAPERFLOW_MINERU_TIMEOUT:PT1H}
   journal-cache-ttl: ${PAPERFLOW_JOURNAL_CACHE_TTL:PT15S}
   admin-username: ${PAPERFLOW_ADMIN_USERNAME:}

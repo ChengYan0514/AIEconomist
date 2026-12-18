@@ -59,6 +59,8 @@
 
 ---
 
+多进程部署与解析批处理参见 [MinerU 多进程与批处理](../mineru/README.md)。
+
 ## 3. Causal Engine Docker 服务 (`causal-engine.sh`)
 
 复用仓库根目录 `compose.yaml` 的 `causal-engine` 服务，模型凭据在管理台「系统管理 → 服务配置」动态下发。

@@ -179,6 +179,8 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `claim_until` | `timestamptz` | 领取租约截止时间，约束与 `state = 'RUNNING'` 同步非空。 |
 | `finished_at` | `timestamptz` | 终态完成时间。 |
 
+解析检查点沿用任务项的 JSONB `result`。同一批的任务项可以共享 `taskId`，每篇各自记录 `fileId`、`uploaded`、`originalSha256`、`parserFingerprint` 和 `serviceIdentity`。恢复查询使用任务项对应的 `fileId`，并核对原件修订、SHA-256、解析指纹及服务标识。提交前缺少两个远端 ID 的检查点表示回执尚未登记，提交结果未知时需要先核对远端。发布成功或跳过后，任务项保存最终结果。
+
 核心索引：非 `ORIGINAL_IMPORT` 的活跃任务项唯一索引 `v2_job_one_active_paper_stage (kind, paper_id)`、待领取索引 `v2_job_items_queued`、租约过期索引 `v2_job_items_expiring`、失败解析/发布索引 `v2_job_failed_paper`，以及供论文处理记录查询的 `v2_job_items_by_paper (paper_id)`。[任务查询与写入](../backend/src/main/resources/mapper/JobMapper.xml) · [处理记录索引](../backend/src/main/resources/db/migration/V5__paper_job_history.sql)
 
 `V16` 为待领取任务项添加类型索引，并为原件导入任务项的 `input.archive` 添加索引。预检待确认、排队、运行或仍可重试的任务项保留原 ZIP。重试任务复制原任务项的 `input`，原任务项仍符合重试条件时，成功的重试也会保留该 ZIP。清理前按归档标识重新核对引用及归属。[V16 迁移](../backend/src/main/resources/db/migration/V16__job_archive_and_topic_revision.sql)

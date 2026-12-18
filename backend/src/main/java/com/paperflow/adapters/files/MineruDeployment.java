@@ -7,7 +7,11 @@ import com.paperflow.settings.ServiceSettings.MineruConfig;
 
 import java.net.URI;
 
-public record MineruDeployment(URI endpoint, String version) {
+public record MineruDeployment(URI endpoint, String version, String instanceId) {
+    public MineruDeployment(URI endpoint, String version) {
+        this(endpoint, version, "");
+    }
+
     Profile profile(MineruConfig config) {
         URI base = base(config.url());
         if (!version.strip().matches("[a-zA-Z0-9:+._@/-]{1,1024}") || !base(endpoint).equals(base)) {
@@ -16,7 +20,8 @@ public record MineruDeployment(URI endpoint, String version) {
         String tier = config.tier().isBlank() ? "deployment-default" : config.tier();
         String fingerprint = Sha256.text(String.join("\n", "mineru-v1", version.strip(), tier,
                 "ocr=auto", "output=default", "mineru-content=1", "manifest=1"));
-        return new Profile(fingerprint, Sha256.text(base.toASCIIString()));
+        String instance = instanceId.isBlank() ? base.toASCIIString() : base.toASCIIString() + "\n" + instanceId.strip();
+        return new Profile(fingerprint, Sha256.text(instance));
     }
 
     static URI base(URI uri) {
