@@ -1,6 +1,7 @@
 package com.paperflow.adapters.web;
 
 import com.paperflow.vector.VectorSearchService;
+import com.paperflow.vector.VectorRemoval;
 import com.paperflow.vector.VectorSubmission;
 import com.paperflow.vector.model.VectorRows.Detail;
 import com.paperflow.vector.model.VectorStatus;
@@ -26,10 +27,12 @@ public class VectorController {
 
     private final VectorSearchService vectors;
     private final VectorSubmission submission;
+    private final VectorRemoval removal;
     private final AuditAttempt audit;
 
-    public VectorController(VectorSearchService vectors, VectorSubmission submission, AuditAttempt audit) {
+    public VectorController(VectorSearchService vectors, VectorSubmission submission, VectorRemoval removal, AuditAttempt audit) {
         this.vectors = vectors;
+        this.removal = removal;
         this.submission = submission;
         this.audit = audit;
     }
@@ -43,7 +46,7 @@ public class VectorController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     DetailView remove(@PathVariable String paperId, Principal actor) {
         return DetailView.from(audit.run(actor.getName(), "PAPER_VECTOR_REMOVE", "PAPER", paperId,
-                () -> vectors.remove(paperId, actor.getName())));
+                () -> removal.remove(paperId, actor.getName())));
     }
 
     @GetMapping("/vector/overview")

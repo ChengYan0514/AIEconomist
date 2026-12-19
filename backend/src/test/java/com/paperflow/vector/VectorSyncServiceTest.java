@@ -5,7 +5,6 @@ import com.paperflow.job.JobItem;
 import com.paperflow.job.JobJson;
 import com.paperflow.job.JobKind;
 import com.paperflow.job.JobStore;
-import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.vector.VectorIndex.LegacyChunk;
 import com.paperflow.vector.model.VectorOptions;
 import com.paperflow.vector.model.VectorRows.PaperSnapshot;
@@ -40,11 +39,9 @@ class VectorSyncServiceTest {
         var store = mock(VectorStore.class);
         var index = mock(VectorIndex.class);
         var jobs = mock(JobStore.class);
-        var settings = mock(ServiceSettingsService.class, RETURNS_DEEP_STUBS);
         var transaction = mock(TransactionTemplate.class);
         var next = new JobItem(UUID.randomUUID(), JobKind.VECTOR_SYNC, 1, "fixture", "__SYNC__:fixture",
                 null, null, "{}", "RUNNING", null, "{}");
-        when(settings.current().vector().enabled()).thenReturn(true);
         when(jobs.claimActive(next.jobId(), next.sequence())).thenReturn(true);
         when(jobs.checkpoint(eq(next.jobId()), eq(next.sequence()), anyString())).thenReturn(1);
         doAnswer(call -> {
@@ -55,7 +52,7 @@ class VectorSyncServiceTest {
         papers(store);
         scans(index);
         var options = new VectorOptions("fixture", 64, 64, 4, 500, 2, 4, 2200, 300, Duration.ofSeconds(2), batch, 1048576);
-        try (var sync = new VectorSyncService(store, jobs, new JobJson(new ObjectMapper()), index, options, transaction, settings)) {
+        try (var sync = new VectorSyncService(store, jobs, new JobJson(new ObjectMapper()), index, options, transaction, () -> true)) {
             var result = new java.util.HashMap<>(sync.run(next));
             result.remove("elapsedMs");
             verify(index).byPrefix(List.of("big:v3:0"), CAP, null);

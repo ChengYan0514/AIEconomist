@@ -5,7 +5,6 @@ import com.paperflow.job.JobKind;
 import com.paperflow.job.ClaimedJob;
 import com.paperflow.job.JobStore;
 import com.paperflow.job.JobJson;
-import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.settings.ServiceSettings.VectorConfig;
 import com.paperflow.vector.model.VectorException;
 import com.paperflow.vector.model.VectorOptions;
@@ -13,15 +12,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.List;
-import java.util.HashSet;
-import java.util.function.BooleanSupplier;
 import java.time.OffsetDateTime;
+import java.util.HashSet;
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 public final class VectorJobWorker implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(VectorJobWorker.class);
@@ -30,7 +30,7 @@ public final class VectorJobWorker implements AutoCloseable {
     private final JobJson json;
     private final TransactionTemplate transactions;
     private final VectorOptions options;
-    private final ServiceSettingsService settings;
+    private final Supplier<VectorConfig> settings;
     private final VectorPipeline pipeline;
     private final VectorSyncService sync;
     private final VectorCleanup cleanup;
@@ -41,7 +41,7 @@ public final class VectorJobWorker implements AutoCloseable {
     private final ArrayBlockingQueue<Boolean> reconcile = new ArrayBlockingQueue<>(1);
 
     public VectorJobWorker(VectorStore store, JobStore jobs, JobJson json, TransactionTemplate transactions,
-                           VectorOptions options, ServiceSettingsService settings, VectorPipeline pipeline,
+                           VectorOptions options, Supplier<VectorConfig> settings, VectorPipeline pipeline,
                            VectorSyncService sync, VectorCleanup cleanup) {
         this.store = store;
         this.jobs = jobs;
@@ -90,19 +90,19 @@ public final class VectorJobWorker implements AutoCloseable {
 
     private boolean tick(boolean reconcile) {
         long generation = pipeline.generation();
-        var config = settings.current().vector();
+        var config = settings.get();
         if (!config.enabled()) return false;
         int limit = reconcile ? 1 : options.claimBatchSize();
         var batch = transactions.execute(status -> claim(reconcile, limit));
         if (batch == null || batch.isEmpty()) return false;
-        execute(reconcile, batch, config, () -> generation == pipeline.generation() && config.equals(settings.current().vector()));
+        execute(reconcile, batch, config, () -> generation == pipeline.generation() && config.equals(settings.get()));
         return batch.size() == limit;
     }
 
     private List<JobItem> claim(boolean reconcile, int limit) {
         var claimed = store.claim(reconcile ? "VECTOR_SYNC" : "VECTORIZE", limit, options.collection())
                 .stream().map(ClaimedJob::item).toList();
-        if (!reconcile && !claimed.isEmpty()) store.registerWrites(VectorCommit.keys(json, claimed));
+        if (!reconcile && !claimed.isEmpty()) store.registerWrites(json.keys(claimed));
         return claimed;
     }
 
@@ -132,14 +132,14 @@ public final class VectorJobWorker implements AutoCloseable {
     }
 
     private void vectorize(List<JobItem> batch, VectorConfig config, BooleanSupplier current) {
-        var reserved = new HashSet<>(store.lockWrites(VectorCommit.keys(json, batch)));
+        var reserved = new HashSet<>(store.lockWrites(json.keys(batch)));
         var result = pipeline.run(batch, reserved, config, current);
         commit.complete(result, config, current);
     }
 
     private void finish(List<JobItem> batch, List<VectorCommit.Outcome> outcomes) {
         transactions.executeWithoutResult(status -> {
-            var active = store.lockClaims(VectorCommit.keys(json, batch));
+            var active = store.lockClaims(json.keys(batch));
             var allowed = outcomes.stream().filter(outcome -> active.stream().anyMatch(item ->
                     item.jobId().equals(outcome.jobId()) && item.sequence() == outcome.sequence())).toList();
             commit.finish(allowed);

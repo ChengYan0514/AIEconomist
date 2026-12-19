@@ -6,7 +6,6 @@ import com.paperflow.job.JobJson;
 import com.paperflow.job.JobKind;
 import com.paperflow.job.JobNotifications;
 import com.paperflow.job.JobStore;
-import com.paperflow.settings.ServiceSettingsService;
 import com.paperflow.vector.model.VectorException;
 import com.paperflow.vector.model.VectorOptions;
 import org.springframework.dao.DuplicateKeyException;
@@ -15,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 public final class VectorSubmission {
     private final VectorStore store;
@@ -22,25 +22,25 @@ public final class VectorSubmission {
     private final JobJson json;
     private final JobAudit audit;
     private final TransactionTemplate transactions;
-    private final ServiceSettingsService settings;
+    private final BooleanSupplier enabled;
     private final String collection;
     private final JobNotifications notifications;
 
     public VectorSubmission(VectorStore store, JobStore jobs, JobJson json, JobAudit audit,
-                            TransactionTemplate transactions, ServiceSettingsService settings, VectorOptions options,
+                            TransactionTemplate transactions, BooleanSupplier enabled, VectorOptions options,
                             JobNotifications notifications) {
         this.store = store;
         this.jobs = jobs;
         this.json = json;
         this.audit = audit;
         this.transactions = transactions;
-        this.settings = settings;
+        this.enabled = enabled;
         this.collection = options.collection();
         this.notifications = notifications;
     }
 
     public void requireEnabled(JobKind kind) {
-        if ((kind == JobKind.VECTORIZE || kind == JobKind.VECTOR_SYNC) && !settings.current().vector().enabled()) {
+        if ((kind == JobKind.VECTORIZE || kind == JobKind.VECTOR_SYNC) && !enabled.getAsBoolean()) {
             throw new VectorException("VECTOR_DISABLED", "全文向量化已关闭");
         }
     }

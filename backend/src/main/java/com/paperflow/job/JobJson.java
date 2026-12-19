@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.List;
+
 public final class JobJson {
     private final ObjectMapper mapper;
 
@@ -12,6 +14,14 @@ public final class JobJson {
     public String write(Object value) {
         try { return mapper.writeValueAsString(value); }
         catch (JsonProcessingException error) { throw new IllegalStateException("无法登记任务输入", error); }
+    }
+
+    public String[] rows(List<?> records) {
+        return records.stream().map(this::write).toArray(String[]::new);
+    }
+
+    public String[] keys(List<JobItem> items) {
+        return rows(items.stream().map(item -> new JobItemKey(item.jobId(), item.sequence())).toList());
     }
 
     public <T> T read(String value, Class<T> type) {

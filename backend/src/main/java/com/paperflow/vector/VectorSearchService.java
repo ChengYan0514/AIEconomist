@@ -1,25 +1,20 @@
 package com.paperflow.vector;
 
-import com.paperflow.audit.AuditLog;
-import com.paperflow.audit.model.AuditOutcome;
 import com.paperflow.paper.model.PaperMetadata;
 import com.paperflow.paper.model.PaperNotFound;
-import com.paperflow.settings.ServiceSettingsService;
+import com.paperflow.settings.ServiceSettings.VectorConfig;
 import com.paperflow.vector.model.VectorException;
 import com.paperflow.vector.model.VectorOptions;
 import com.paperflow.vector.model.VectorRows.Detail;
-import com.paperflow.vector.model.VectorRows.SearchPaper;
 import com.paperflow.vector.model.VectorStatus;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public final class VectorSearchService {
@@ -48,23 +43,16 @@ public final class VectorSearchService {
     private final VectorIndex index;
     private final VectorEmbedding embedding;
     private final VectorCompatibility compatibility;
-    private final VectorCleanup cleanup;
-    private final ServiceSettingsService settings;
-    private final TransactionTemplate transactions;
-    private final AuditLog audit;
+    private final Supplier<VectorConfig> settings;
     private final String collection;
 
     public VectorSearchService(VectorStore store, VectorIndex index, VectorEmbedding embedding, VectorCompatibility compatibility,
-                               VectorCleanup cleanup, ServiceSettingsService settings, TransactionTemplate transactions,
-                               AuditLog audit, VectorOptions options) {
+                               Supplier<VectorConfig> settings, VectorOptions options) {
         this.store = store;
         this.index = index;
         this.embedding = embedding;
         this.compatibility = compatibility;
-        this.cleanup = cleanup;
         this.settings = settings;
-        this.transactions = transactions;
-        this.audit = audit;
         this.collection = options.collection();
     }
 
@@ -82,20 +70,6 @@ public final class VectorSearchService {
         return detail;
     }
 
-    public Detail remove(String id, String actor) {
-        var detail = transactions.execute(status -> {
-            String[] ids = {id};
-            if (store.lockPapers(ids).isEmpty()) throw new PaperNotFound();
-            var paper = store.snapshots(ids).get(0);
-            store.remove(id, paper.snapshotHash(), collection);
-            var canceled = store.cancelPaper(id);
-            audit.record(actor, "PAPER_VECTOR_REMOVE", "PAPER", id, AuditOutcome.SUCCEEDED, Map.of("canceledItems", canceled.size()));
-            return detail(id);
-        });
-        cleanup.request();
-        return detail;
-    }
-
     public Overview overview() {
         var counts = new EnumMap<VectorStatus, Long>(VectorStatus.class);
         for (var status : VectorStatus.values()) counts.put(status, 0L);
@@ -110,7 +84,7 @@ public final class VectorSearchService {
     }
 
     public Results search(Search request) {
-        var config = settings.current().vector();
+        var config = settings.get();
         if (!config.enabled()) throw new VectorException("VECTOR_DISABLED", "全文向量化已关闭");
         compatibility.require(config);
         var vector = embedding.embed(config, List.of("Instruct: Given a scholarly search query, retrieve relevant passages from research papers.\nQuery: "
@@ -134,35 +108,6 @@ public final class VectorSearchService {
         if (candidates.isEmpty()) return List.of();
         var keys = candidates.stream().map(VectorIndex.Candidate::workId).filter(id -> !id.isBlank()).distinct().toArray(String[]::new);
         if (keys.length == 0) return List.of();
-        var owners = new HashMap<String, List<SearchPaper>>();
-        for (SearchPaper paper : store.searchPapers(collection, keys)) {
-            addOwner(owners, paper.paperId(), paper);
-            if ("LEGACY".equals(paper.source()) && paper.matchedWorkId() != null && !paper.paperId().equals(paper.matchedWorkId())) {
-                addOwner(owners, paper.matchedWorkId(), paper);
-            }
-        }
-        var result = new ArrayList<Hit>();
-        var seen = new java.util.HashSet<String>();
-        for (var candidate : candidates) {
-            var matching = owners.getOrDefault(candidate.workId(), List.of()).stream()
-                    .filter(paper -> matches(paper, candidate)).limit(2).toList();
-            if (matching.size() != 1 || !seen.add(candidate.id())) continue;
-            var paper = matching.get(0);
-            result.add(new Hit(paper.paperId(), paper.title(), paper.authors(), paper.revision(), paper.publishedParseId(),
-                    candidate.section(), candidate.text(), candidate.start(), candidate.end(), candidate.score()));
-            if (result.size() == limit) break;
-        }
-        return List.copyOf(result);
-    }
-
-    private static void addOwner(Map<String, List<SearchPaper>> owners, String key, SearchPaper paper) {
-        owners.computeIfAbsent(key, ignored -> new ArrayList<>()).add(paper);
-    }
-
-    private static boolean matches(SearchPaper paper, VectorIndex.Candidate candidate) {
-        String prefix = paper.chunkPrefix();
-        if (prefix == null || !candidate.id().startsWith(prefix)) return false;
-        String index = candidate.id().substring(prefix.length());
-        return index.matches("[0-9]{6}") && Integer.parseInt(index) < paper.chunkCount();
+        return VisibleVectorHits.select(candidates, store.searchPapers(collection, keys), limit);
     }
 }

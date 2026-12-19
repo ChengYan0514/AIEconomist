@@ -2,7 +2,6 @@ package com.paperflow.vector;
 
 import com.paperflow.paper.model.PaperMetadata;
 import com.paperflow.settings.ServiceSettings.VectorConfig;
-import com.paperflow.vector.VectorPipeline.Work;
 import com.paperflow.vector.model.VectorException;
 import com.paperflow.vector.model.VectorOptions;
 
@@ -44,7 +43,7 @@ final class VectorBatchWriter implements AutoCloseable {
         this.writes = Executors.newFixedThreadPool(writeConcurrency);
     }
 
-    private record Slice(Work work, int index, TextChunker.Chunk chunk) {
+    private record Slice(VectorWork work, int index, TextChunker.Chunk chunk) {
 
         VectorIndex.Row row(float[] vector) {
             var paper = work.paper;
@@ -57,12 +56,12 @@ final class VectorBatchWriter implements AutoCloseable {
     }
 
     private static final class Slices implements Iterator<Slice> {
-        private final Iterator<Work> papers;
+        private final Iterator<VectorWork> papers;
         private Iterator<TextChunker.Chunk> chunks = Collections.emptyIterator();
-        private Work work;
+        private VectorWork work;
         private int ordinal;
 
-        Slices(Iterator<Work> papers) { this.papers = papers; }
+        Slices(Iterator<VectorWork> papers) { this.papers = papers; }
 
         @Override public boolean hasNext() {
             while (!chunks.hasNext() && papers.hasNext()) {
@@ -79,7 +78,7 @@ final class VectorBatchWriter implements AutoCloseable {
         }
     }
 
-    void write(Iterator<Work> work, VectorConfig config, BooleanSupplier current) {
+    void write(Iterator<VectorWork> work, VectorConfig config, BooleanSupplier current) {
         var slices = new Slices(work);
         var encodes = new ArrayDeque<CompletableFuture<List<Encoded>>>();
         var upserts = new ArrayDeque<CompletableFuture<Void>>();

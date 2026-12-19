@@ -93,30 +93,37 @@ class VectorConfiguration {
 
     @Bean
     VectorSearchService vectorSearchService(VectorStore store, VectorIndex index, VectorEmbedding embedding,
-                                            VectorCompatibility compatibility, VectorCleanup cleanup,
-                                            ServiceSettingsService settings, TransactionTemplate transactions,
-                                            AuditLog audit, VectorOptions options) {
-        return new VectorSearchService(store, index, embedding, compatibility, cleanup, settings, transactions, audit, options);
+                                            VectorCompatibility compatibility, ServiceSettingsService settings,
+                                            VectorOptions options) {
+        return new VectorSearchService(store, index, embedding, compatibility, () -> settings.current().vector(), options);
+    }
+
+    @Bean
+    VectorRemoval vectorRemoval(VectorStore store, VectorCleanup cleanup, VectorSearchService queries,
+                                TransactionTemplate transactions, AuditLog audit) {
+        return new VectorRemoval(store, cleanup, queries, transactions, audit);
     }
 
     @Bean
     VectorSyncService vectorSyncService(VectorStore store, JobStore jobs, JobJson json, VectorIndex index,
                                         VectorOptions options, TransactionTemplate transactions, ServiceSettingsService settings) {
-        return new VectorSyncService(store, jobs, json, index, options, transactions, settings);
+        return new VectorSyncService(store, jobs, json, index, options, transactions, () -> settings.current().vector().enabled());
     }
 
     @Bean
     VectorSubmission vectorSubmission(VectorStore store, JobStore jobs, JobJson json, JobAudit audit,
                                       TransactionTemplate transactions, ServiceSettingsService settings, VectorOptions options,
                                       JobNotifications notifications) {
-        return new VectorSubmission(store, jobs, json, audit, transactions, settings, options, notifications);
+        return new VectorSubmission(store, jobs, json, audit, transactions,
+                () -> settings.current().vector().enabled(), options, notifications);
     }
 
     @Bean
     VectorJobWorker vectorJobWorker(VectorStore store, JobStore jobs, JobJson json,
                                     TransactionTemplate transactions, VectorOptions options, ServiceSettingsService settings,
                                     VectorPipeline pipeline, VectorSyncService sync, VectorCleanup cleanup) {
-        return new VectorJobWorker(store, jobs, json, transactions, options, settings, pipeline, sync, cleanup);
+        return new VectorJobWorker(store, jobs, json, transactions, options,
+                () -> settings.current().vector(), pipeline, sync, cleanup);
     }
 
     @Bean

@@ -88,11 +88,11 @@ class VectorBatchWriterTest {
         }
     }
 
-    private static VectorPipeline.Work work() {
+    private static VectorWork work() {
         var item = new JobItem(UUID.randomUUID(), JobKind.VECTORIZE, 1, "p", "p", null, null, "{}", "RUNNING", null, "{}");
         var paper = new PaperSnapshot("p", false, "S1", 2024, "", 1, null, true, null, 1, "hash", 0,
                 null, null, null, 0, null, null, null, null, null);
-        var work = new VectorPipeline.Work(item, paper);
+        var work = new VectorWork(item, paper);
         work.prefix = "p:v3:abcdefgh:";
         work.chunks = new VectorChunkBuffer(1); // Exercise the spilled iteration path.
         work.chunks.add(new TextChunker.Chunk("abstract", "slow", 0, 1));

@@ -81,7 +81,7 @@ public final class VectorCleanup implements AutoCloseable {
     }
 
     private String[] keys(List<WriteAttempt> attempts) {
-        return VectorCommit.rows(json, attempts.stream().map(row -> new JobItemKey(row.jobId(), row.sequence())).toList());
+        return json.rows(attempts.stream().map(row -> new JobItemKey(row.jobId(), row.sequence())).toList());
     }
 
     private void clean(List<CleanupRow> rows) {
