@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { errorMessage, useVisibilityPolling } from "../../api"
+import { useEffect, useState } from "react"
+import { errorMessage } from "../../api"
 import { Empty, Loading, Notice } from "../../components/shared"
 import { Button } from "../../components/ui/button"
 import { navigate } from "../../router"
@@ -9,26 +9,25 @@ import {
   deleteCitationTask,
   downloadCitationExport,
   getCitationTask,
-  listCitationTasks,
-  subscribeCitationEvents,
   updateCitationReview,
 } from "../api"
 import {
   clientCitationPath,
-  WRITING_HANDOFF_KEY,
   type CitationStyle,
   type CitationTaskDetail,
-  type CitationTaskStatus,
   type CitationTaskSummary,
   type ClientModule,
   type CreateCitationTaskRequest,
   type ExportFormat,
-  type WritingDraftHandoff,
 } from "../types"
 import { DraftStudio } from "./draft-studio"
 import { HistoryRail } from "./history-rail"
 import { LivePipeline } from "./live-pipeline"
 import { ReviewWorkbench } from "./review-workbench"
+
+import { consumeWritingHandoff } from "../writing-handoff"
+import { useCitationTaskHistory } from "./task-history"
+import { useCitationTaskProgress } from "./task-progress"
 
 interface DraftSeed {
   key: number
@@ -41,24 +40,6 @@ interface DraftSeed {
   notice?: string
 }
 
-function consumeWritingHandoff(username?: string): WritingDraftHandoff | null {
-  try {
-    const key = WRITING_HANDOFF_KEY + ":" + (username?.trim() || "anonymous")
-    const raw = window.localStorage.getItem(key)
-    if (!raw) return null
-    window.localStorage.removeItem(key)
-    const parsed = JSON.parse(raw) as Partial<WritingDraftHandoff>
-    if (typeof parsed.text === "string" && parsed.text.trim()) {
-      return {
-        title: typeof parsed.title === "string" ? parsed.title : "",
-        text: parsed.text,
-        createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
-      }
-    }
-  } catch {}
-  return null
-}
-
 export function CitationsPage({
   taskId,
   moduleInfo,
@@ -69,20 +50,12 @@ export function CitationsPage({
   username?: string
 }) {
   const [historyCollapsed, setHistoryCollapsed] = useState(false)
-  const [statusFilter, setStatusFilter] = useState<CitationTaskStatus | "">("")
-  const [history, setHistory] = useState<CitationTaskSummary[]>([])
-  const [historyLoading, setHistoryLoading] = useState(true)
-  const [task, setTask] = useState<CitationTaskDetail | null>(null)
-  const [taskLoading, setTaskLoading] = useState(Boolean(taskId))
-  const [taskError, setTaskError] = useState("")
+  const { history, historyLoading, statusFilter, setStatusFilter, refreshHistory } = useCitationTaskHistory()
+  const { task, setTask, taskLoading, taskError, loadTask, isActive, liveConnected } = useCitationTaskProgress(taskId, refreshHistory)
   const [actionError, setActionError] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [savingReview, setSavingReview] = useState(false)
   const [cancelling, setCancelling] = useState(false)
-  const [liveConnected, setLiveConnected] = useState(false)
-  const [fallbackPolling, setFallbackPolling] = useState(false)
-  const historyReqRef = useRef<{ version: number; controller: AbortController | null }>({ version: 0, controller: null })
-  const taskReqRef = useRef<{ version: number; controller: AbortController | null }>({ version: 0, controller: null })
   const [draftSeed, setDraftSeed] = useState<DraftSeed>(() => {
     const handoff = !taskId ? consumeWritingHandoff(username) : null
     return {
@@ -97,26 +70,7 @@ export function CitationsPage({
     }
   })
 
-  const refreshHistory = useCallback(async () => {
-    historyReqRef.current.controller?.abort()
-    const controller = new AbortController()
-    const version = ++historyReqRef.current.version
-    historyReqRef.current.controller = controller
-    setHistoryLoading(true)
-    try {
-      const page = await listCitationTasks({ status: statusFilter, page: 0, size: 30 }, controller.signal)
-      if (version === historyReqRef.current.version && !controller.signal.aborted) setHistory(page.items)
-    } catch {
-      // History list remains graceful on transient failure
-    } finally {
-      if (version === historyReqRef.current.version && !controller.signal.aborted) setHistoryLoading(false)
-    }
-  }, [statusFilter])
-
-  useEffect(() => {
-    refreshHistory()
-    return () => { historyReqRef.current.controller?.abort() }
-  }, [refreshHistory])
+  useEffect(() => { setActionError("") }, [taskId])
 
   useEffect(() => {
     if (taskId) return
@@ -134,98 +88,6 @@ export function CitationsPage({
       })
     }
   }, [taskId, username])
-
-  const loadTask = useCallback(async (id: string, silent = false) => {
-    taskReqRef.current.controller?.abort()
-    const controller = new AbortController()
-    const version = ++taskReqRef.current.version
-    taskReqRef.current.controller = controller
-    if (!silent) {
-      setTaskLoading(true)
-      setTaskError("")
-    }
-    try {
-      const detail = await getCitationTask(id, controller.signal)
-      if (version === taskReqRef.current.version && !controller.signal.aborted) {
-        setTask(detail)
-        setTaskError("")
-      }
-    } catch (reason) {
-      if (version !== taskReqRef.current.version || controller.signal.aborted) return
-      if (!silent) {
-        setTask(null)
-        setTaskError(errorMessage(reason))
-      }
-    } finally {
-      if (!silent && version === taskReqRef.current.version && !controller.signal.aborted) setTaskLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    setActionError("")
-    if (!taskId) {
-      taskReqRef.current.controller?.abort()
-      setTask(null)
-      setTaskLoading(false)
-      setTaskError("")
-      return
-    }
-    loadTask(taskId)
-    return () => { taskReqRef.current.controller?.abort() }
-  }, [taskId, loadTask])
-
-  const isActive = task?.taskId === taskId && (task?.status === "QUEUED" || task?.status === "RUNNING")
-
-  const pollFallback = useCallback(() => {
-    if (!taskId) return
-    loadTask(taskId, true)
-    refreshHistory()
-  }, [taskId, loadTask, refreshHistory])
-
-  useVisibilityPolling(Boolean(taskId && isActive && fallbackPolling), pollFallback, 2500)
-
-  useEffect(() => {
-    if (!taskId || !isActive) {
-      setLiveConnected(false)
-      setFallbackPolling(false)
-      return
-    }
-    const unsubscribe = subscribeCitationEvents(taskId, {
-      onConnected: () => {
-        setLiveConnected(true)
-        setFallbackPolling(false)
-      },
-      onProgress: (event) => {
-        setTask((prev) => {
-          if (!prev || prev.taskId !== taskId) return prev
-          const exists = prev.events.some((e) => e.eventId === event.eventId)
-          const events = exists ? prev.events : [...prev.events, event]
-          return {
-            ...prev,
-            status: prev.status === "QUEUED" ? "RUNNING" : prev.status,
-            stage: event.stage,
-            progress: Math.max(prev.progress, event.progress),
-            events,
-          }
-        })
-      },
-      onComplete: () => {
-        setLiveConnected(false)
-        setFallbackPolling(false)
-        loadTask(taskId, true)
-        refreshHistory()
-      },
-      onError: () => {
-        setLiveConnected(false)
-        setFallbackPolling(true)
-      },
-    })
-    return () => {
-      unsubscribe()
-      setLiveConnected(false)
-      setFallbackPolling(false)
-    }
-  }, [taskId, isActive, loadTask, refreshHistory])
 
   async function handleSubmit(request: CreateCitationTaskRequest) {
     setSubmitting(true)
