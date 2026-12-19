@@ -6,6 +6,7 @@ import com.paperflow.causal.model.ReviewPolicy;
 import com.paperflow.causal.model.RunStage;
 import com.paperflow.causal.model.RunStatus;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -35,17 +36,22 @@ public interface CausalBatchStore {
     List<RunRow> listQueuedRuns(UUID batchId);
     List<RunRow> listCancelledEngineRuns(UUID batchId);
     List<RunRow> listInterruptedRuns();
-    void markRunning(UUID runId, String inputHash, String engineRunId, RunStage stage);
-    void updateProgress(UUID runId, RunStage stage, String metricsJson);
-    void markPendingReview(UUID runId, String draftPayloadJson, String metricsJson);
-    record PublicationIntent(String payloadHash, String actor, boolean expired) {}
+    boolean markRunning(UUID runId, String inputHash, String engineRunId, RunStage stage);
+    boolean updateProgress(UUID runId, RunStage stage, String metricsJson);
+    boolean markPendingReview(UUID runId, String draftPayloadJson, String metricsJson);
+    record PublicationIntent(String payloadHash, String actor, OffsetDateTime recordedAt, boolean expired) {
+        boolean sameAttempt(PublicationIntent other) {
+            return payloadHash.equals(other.payloadHash) && java.util.Objects.equals(actor, other.actor)
+                    && recordedAt.equals(other.recordedAt);
+        }
+    }
     List<RunRow> listPublishingRuns();
     PublicationIntent publicationIntent(UUID runId);
     void markPublishing(UUID runId, String metricsJson, String payloadHash, String actor);
     void releasePublication(UUID runId, RunStatus status);
     void markSucceeded(UUID runId, String metricsJson);
-    void markFailed(UUID runId, String errorCode, String errorMessage, String metricsJson);
-    void markCancelled(UUID runId);
+    boolean markFailed(UUID runId, String errorCode, String errorMessage, String metricsJson);
+    boolean markCancelled(UUID runId);
     void dismissReview(UUID runId);
     boolean cancelBatch(UUID batchId);
     int requeueRetryable(UUID batchId);

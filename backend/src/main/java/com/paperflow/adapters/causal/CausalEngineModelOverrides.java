@@ -1,12 +1,10 @@
 package com.paperflow.adapters.causal;
 
-import com.paperflow.settings.ServiceSettings;
-
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class CausalEngineModelOverrides {
-    static Map<String, Object> from(ServiceSettings current) {
+    static Map<String, Object> from(ExtractorSettings current) {
         if (current == null) return Map.of();
         Map<String, Object> cfg = new LinkedHashMap<>();
         var chat = current.chat();

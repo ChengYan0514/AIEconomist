@@ -1,15 +1,12 @@
 package com.paperflow.causal.extraction;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
 import com.paperflow.causal.extraction.CausalBatchStore.RunRow;
 import com.paperflow.causal.extraction.CausalExtractionModels.*;
 import com.paperflow.causal.model.*;
-import com.paperflow.settings.ServiceSettings.CausalConfig;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,6 +14,8 @@ import java.util.*;
 import java.util.function.Supplier;
 
 public final class CausalExtractionService {
+    public record CausalConfig(boolean enabled, IngestionMode defaultMode, int maxCalls) {}
+
     public static final Set<String> ARTIFACT_ALLOWLIST = Set.of(
             "input.csv", "stage0_raw_responses.jsonl", "stage1_raw_responses.jsonl",
             "final_claims.csv", "mapped_results.csv", "result.json", "worker.log");
@@ -24,20 +23,19 @@ public final class CausalExtractionService {
     private final CausalBatchStore store;
     private final CausalExtractor extractor;
     private final CausalBatchRunner runner;
-    private final CausalEventHub events;
     private final AuditLog audit;
     private final TransactionTemplate transactions;
-    private final ObjectMapper json;
+    private final CausalRunJson json;
     private final CausalTargetValidator targets;
     private final Supplier<CausalConfig> config;
     private final int maxBatchTargets;
 
     public CausalExtractionService(
             CausalBatchStore store, CausalExtractor extractor, CausalBatchRunner runner,
-            CausalEventHub events, AuditLog audit, TransactionTemplate transactions, ObjectMapper json,
+            AuditLog audit, TransactionTemplate transactions, CausalRunJson json,
             Supplier<CausalConfig> config, int maxBatchTargets
     ) {
-        this.store = store; this.extractor = extractor; this.runner = runner; this.events = events;
+        this.store = store; this.extractor = extractor; this.runner = runner;
         this.audit = audit; this.transactions = transactions; this.json = json;
         this.targets = new CausalTargetValidator(maxBatchTargets);
         this.config = config; this.maxBatchTargets = maxBatchTargets;
@@ -142,18 +140,13 @@ public final class CausalExtractionService {
         return extractor.openArtifact(run.engineRunId(), name);
     }
 
-    public SseEmitter subscribeEvents(UUID batchId) {
-        requireBatchView(batchId);
-        return events.subscribe(batchId);
-    }
-
     private void persistBatch(
             String actor, UUID batchId, IngestionMode mode, ReviewPolicy reviewPolicy, TargetSpec target,
             List<TargetCandidate> candidates, List<RunRow> runs
     ) {
         int currentMaxCalls = config.get().maxCalls();
-        String scopeJson = writeJson(targets.scopeSummary(target, candidates.size()));
-        String configJson = writeJson(targets.configSnapshot(safeHealth(currentMaxCalls), mode, currentMaxCalls));
+        String scopeJson = json.write(targets.scopeSummary(target, candidates.size()));
+        String configJson = json.write(targets.configSnapshot(safeHealth(currentMaxCalls), mode, currentMaxCalls));
         try {
             transactions.executeWithoutResult(s -> {
                 store.createBatch(batchId, mode, reviewPolicy, scopeJson, configJson, runs);
@@ -179,7 +172,7 @@ public final class CausalExtractionService {
         return current;
     }
 
-    private CausalBatchView requireBatchView(UUID batchId) {
+    public CausalBatchView requireBatchView(UUID batchId) {
         CausalBatchView view = store.findBatchView(batchId);
         if (view == null) throw new CausalNotFound("CAUSAL_BATCH_NOT_FOUND", "因果抽取批次不存在");
         return view;
@@ -193,9 +186,5 @@ public final class CausalExtractionService {
 
     private EngineHealth safeHealth(int maxCalls) {
         try { return extractor.health(); } catch (Exception e) { return new EngineHealth(false, "unknown", "", "", maxCalls, "引擎不可达"); }
-    }
-
-    private String writeJson(Object value) {
-        try { return json.writeValueAsString(value); } catch (Exception e) { throw new IllegalStateException(e); }
     }
 }

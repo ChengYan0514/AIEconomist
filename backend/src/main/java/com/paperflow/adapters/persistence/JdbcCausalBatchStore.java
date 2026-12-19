@@ -94,25 +94,25 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
 
     @Override
     public List<RunRow> listInterruptedRuns() {
-        return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE status = 'RUNNING'", RUN_ROW);
+        return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE status IN ('RUNNING','QUEUED')", RUN_ROW);
     }
 
     @Override
-    public void markRunning(UUID runId, String inputHash, String engineRunId, RunStage stage) {
-        jdbc.update("UPDATE v2_causal_run SET status = 'RUNNING', input_hash = ?, engine_run_id = ?, stage = ?, error_code = NULL, error_message = NULL, updated_at = now() WHERE run_id = ? AND status = 'QUEUED'",
-                inputHash, engineRunId, stage.name(), runId);
+    public boolean markRunning(UUID runId, String inputHash, String engineRunId, RunStage stage) {
+        return jdbc.update("UPDATE v2_causal_run SET status = 'RUNNING', input_hash = ?, engine_run_id = ?, stage = ?, error_code = NULL, error_message = NULL, updated_at = now() WHERE run_id = ? AND status = 'QUEUED'",
+                inputHash, engineRunId, stage.name(), runId) == 1;
     }
 
     @Override
-    public void updateProgress(UUID runId, RunStage stage, String metricsJson) {
-        jdbc.update("UPDATE v2_causal_run SET stage = ?, metrics = CAST(? AS jsonb), updated_at = now() WHERE run_id = ? AND status = 'RUNNING'",
-                stage.name(), metricsJson, runId);
+    public boolean updateProgress(UUID runId, RunStage stage, String metricsJson) {
+        return jdbc.update("UPDATE v2_causal_run SET stage = ?, metrics = CAST(? AS jsonb), updated_at = now() WHERE run_id = ? AND status = 'RUNNING'",
+                stage.name(), metricsJson, runId) == 1;
     }
 
     @Override
-    public void markPendingReview(UUID runId, String draftPayloadJson, String metricsJson) {
-        jdbc.update("UPDATE v2_causal_run SET status = 'PENDING_REVIEW', stage = 'PUBLISH', draft_payload = CAST(? AS jsonb), metrics = CAST(? AS jsonb), updated_at = now() WHERE run_id = ? AND status = 'RUNNING'",
-                draftPayloadJson, metricsJson, runId);
+    public boolean markPendingReview(UUID runId, String draftPayloadJson, String metricsJson) {
+        return jdbc.update("UPDATE v2_causal_run SET status = 'PENDING_REVIEW', stage = 'PUBLISH', draft_payload = CAST(? AS jsonb), metrics = CAST(? AS jsonb), updated_at = now() WHERE run_id = ? AND status = 'RUNNING'",
+                draftPayloadJson, metricsJson, runId) == 1;
     }
 
     @Override
@@ -120,12 +120,12 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
         return jdbc.query("SELECT " + RUN_COLS + " FROM v2_causal_run WHERE status = 'PUBLISHING'", RUN_ROW);
     }
 
-    @Override
-    public PublicationIntent publicationIntent(UUID runId) {
+    @Override public PublicationIntent publicationIntent(UUID runId) {
         return jdbc.queryForObject("""
-                SELECT publication_hash, publication_actor, updated_at < clock_timestamp() - interval '1 minute'
+                SELECT publication_hash, publication_actor, updated_at, updated_at < clock_timestamp() - interval '1 minute'
                 FROM v2_causal_run WHERE run_id = ?
-                """, (rs, i) -> new PublicationIntent(rs.getString(1), rs.getString(2), rs.getBoolean(3)), runId);
+                """, (rs, i) -> new PublicationIntent(rs.getString(1), rs.getString(2),
+                rs.getObject(3, java.time.OffsetDateTime.class), rs.getBoolean(4)), runId);
     }
 
     @Override
@@ -153,13 +153,13 @@ public final class JdbcCausalBatchStore implements CausalBatchStore {
     }
 
     @Override
-    public void markFailed(UUID runId, String errorCode, String errorMessage, String metricsJson) {
-        jdbc.update("UPDATE v2_causal_run SET status = CASE WHEN status = 'SKIPPED' THEN 'SKIPPED' ELSE 'FAILED' END, error_code = ?, error_message = ?, metrics = CAST(? AS jsonb), updated_at = now(), finished_at = now() WHERE run_id = ? AND status NOT IN ('PUBLISHING', 'SUCCEEDED', 'CANCELLED')",
-                errorCode, errorMessage, metricsJson, runId);
+    public boolean markFailed(UUID runId, String errorCode, String errorMessage, String metricsJson) {
+        return jdbc.update("UPDATE v2_causal_run SET status = CASE WHEN status = 'SKIPPED' THEN 'SKIPPED' ELSE 'FAILED' END, error_code = ?, error_message = ?, metrics = CAST(? AS jsonb), updated_at = now(), finished_at = now() WHERE run_id = ? AND status IN ('QUEUED', 'RUNNING', 'SKIPPED')",
+                errorCode, errorMessage, metricsJson, runId) == 1;
     }
 
-    @Override public void markCancelled(UUID runId) {
-        jdbc.update("UPDATE v2_causal_run SET status = 'CANCELLED', updated_at = now(), finished_at = now() WHERE run_id = ? AND status IN ('QUEUED','RUNNING')", runId);
+    @Override public boolean markCancelled(UUID runId) {
+        return jdbc.update("UPDATE v2_causal_run SET status = 'CANCELLED', updated_at = now(), finished_at = now() WHERE run_id = ? AND status IN ('QUEUED','RUNNING')", runId) == 1;
     }
     @Override
     public void dismissReview(UUID runId) {

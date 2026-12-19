@@ -21,9 +21,12 @@ public class CausalExtractionController {
     private final CausalExtractionService service;
     private final CausalReviewService reviews;
 
-    public CausalExtractionController(CausalExtractionService service, CausalReviewService reviews) {
+    private final CausalEventHub events;
+
+    public CausalExtractionController(CausalExtractionService service, CausalReviewService reviews, CausalEventHub events) {
         this.service = service;
         this.reviews = reviews;
+        this.events = events;
     }
 
     @PostMapping("/extractions/estimate")
@@ -57,7 +60,8 @@ public class CausalExtractionController {
 
     @GetMapping(path = "/extractions/{batchId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     SseEmitter events(@PathVariable UUID batchId) {
-        return service.subscribeEvents(batchId);
+        service.requireBatchView(batchId);
+        return events.subscribe(batchId);
     }
 
     @PostMapping("/extractions/{batchId}/cancel")

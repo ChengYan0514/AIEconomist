@@ -1,6 +1,5 @@
 package com.paperflow.causal.extraction;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.audit.model.AuditOutcome;
 import com.paperflow.causal.extraction.CausalBatchStore.RunRow;
@@ -20,16 +19,18 @@ public final class CausalReviewService {
     private final CausalPayloadValidator validator;
     private final TransactionTemplate transactions;
     private final AuditLog audit;
-    private final ObjectMapper json;
+    private final CausalRunJson json;
+    private final CausalRunEvents events;
 
     public CausalReviewService(CausalBatchStore store, CausalPublicationExecutor publisher, CausalPayloadValidator validator,
-                               TransactionTemplate transactions, AuditLog audit, ObjectMapper json) {
+                               TransactionTemplate transactions, AuditLog audit, CausalRunJson json, CausalRunEvents events) {
         this.store = store;
         this.publisher = publisher;
         this.validator = validator;
         this.transactions = transactions;
         this.audit = audit;
         this.json = json;
+        this.events = events;
     }
 
     public List<RunReviewDraft> getBatchReviewDrafts(UUID batchId) {
@@ -58,7 +59,7 @@ public final class CausalReviewService {
                     Map.of("batchId", run.batchId().toString(), "workId", run.workId()));
         });
         store.finalizeBatchIfComplete(run.batchId());
-        publisher.emit(run.batchId(), run, RunStatus.CANCELLED, run.stage(), RunMetrics.empty(), "CANCELLED");
+        events.emit(run, RunStatus.CANCELLED, run.stage(), RunMetrics.empty(), "CANCELLED");
     }
 
     public void submitRunReview(String actor, UUID runId, List<EditableClaimItem> claims) {
@@ -66,7 +67,7 @@ public final class CausalReviewService {
         if (run.status() != RunStatus.PENDING_REVIEW) {
             throw new CausalConflict("RUN_NOT_PENDING_REVIEW", "当前记录不处于待审核状态");
         }
-        RunMetrics originalMetrics = parseMetrics(run.metricsJson());
+        RunMetrics originalMetrics = json.metrics(run.metricsJson());
         var validated = validator.parseAndValidateEditedClaims(run.workId(), claims, originalMetrics);
         publisher.publishValidatedClaims(run, validated, actor);
     }
@@ -77,11 +78,6 @@ public final class CausalReviewService {
         for (RunReviewDraft item : drafts) {
             if (item.runId() != null) submitRunReview(actor, item.runId(), item.claims());
         }
-    }
-
-    private RunMetrics parseMetrics(String jsonStr) {
-        try { return jsonStr == null ? RunMetrics.empty() : json.readValue(jsonStr, RunMetrics.class); }
-        catch (Exception e) { return RunMetrics.empty(); }
     }
 
     private RunRow requireRun(UUID runId) {

@@ -101,6 +101,6 @@ public final class CausalExtractionModels {
 
     public record RunEvent(
             UUID batchId, UUID runId, String paperId, String workId,
-            String status, String stage, RunMetrics metrics, String errorCode, String batchStatus, Instant at
+            String status, String stage, RunMetrics metrics, String errorCode, Instant at
     ) {}
 }

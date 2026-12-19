@@ -1,16 +1,12 @@
 package com.paperflow.main;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.paperflow.adapters.causal.HttpCausalExtractor;
 import com.paperflow.adapters.causal.StwCsvLoader;
-import com.paperflow.adapters.persistence.JdbcCausalBatchStore;
 import com.paperflow.adapters.persistence.JdbcCausalFactReader;
-import com.paperflow.adapters.persistence.JdbcCausalFactWriter;
 import com.paperflow.adapters.persistence.JdbcCausalOverview;
 import com.paperflow.adapters.persistence.JdbcCausalReadModelStore;
 import com.paperflow.adapters.persistence.JdbcCausalProjectionSource;
 import com.paperflow.audit.AuditLog;
-import com.paperflow.causal.extraction.*;
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.causal.graph.CausalGraphService;
 import com.paperflow.causal.graph.CausalOverview;
@@ -22,7 +18,6 @@ import com.paperflow.causal.graph.StwVocabulary;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -108,73 +103,6 @@ class CausalConfiguration {
             StwVocabulary stwVocabulary, AuditLog audit
     ) {
         return new CausalGraphService(facts, store, refresher, stwVocabulary, audit);
-    }
-
-    @Bean
-    HttpCausalExtractor causalExtractor(
-            CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings, ObjectMapper json,
-            @Value("${paperflow.causal.sse-enabled}") boolean sseEnabled
-    ) {
-        return new HttpCausalExtractor(settings::current, json, causal.requestTimeout(), sseEnabled);
-    }
-
-    @Bean
-    CausalBatchStore causalBatchStore(JdbcTemplate mainJdbc, ObjectMapper json) {
-        return new JdbcCausalBatchStore(mainJdbc, json);
-    }
-
-    @Bean
-    CausalFactWriter causalFactWriter(CausalDatabase causalDb) {
-        return new JdbcCausalFactWriter(new JdbcTemplate(causalDb.writes()),
-                new TransactionTemplate(new DataSourceTransactionManager(causalDb.writes())));
-    }
-
-    @Bean
-    CausalEventHub causalEventHub() {
-        return new CausalEventHub();
-    }
-
-    @Bean
-    CausalPayloadValidator causalPayloadValidator(ObjectMapper json) {
-        return new CausalPayloadValidator(json);
-    }
-
-    @Bean
-    CausalPublicationExecutor causalPublicationExecutor(CausalBatchStore store, CausalFactWriter writer,
-            CausalPayloadValidator validator, CausalReadModelRefresher readModel, CausalEventHub events,
-            AuditLog audit, ObjectMapper json, TransactionTemplate transactions) {
-        return new CausalPublicationExecutor(store, writer, validator, readModel, events, audit, json, transactions);
-    }
-
-    @Bean
-    CausalBatchRunner causalBatchRunner(CausalBatchStore store, CausalExtractor extractor, CausalPublicationExecutor publisher,
-            AuditLog audit, CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings) {
-        return new CausalBatchRunner(store, extractor, publisher, audit, causal.maxConcurrency(), causal.requestTimeout(),
-                () -> settings.current().causal().maxCalls());
-    }
-
-    @Bean
-    CausalReviewService causalReviewService(CausalBatchStore store, CausalPublicationExecutor publisher, CausalPayloadValidator validator,
-            TransactionTemplate transactions, AuditLog audit, ObjectMapper json) {
-        return new CausalReviewService(store, publisher, validator, transactions, audit, json);
-    }
-
-    @Bean
-    CausalExtractionService causalExtractionService(
-            CausalBatchStore store, CausalExtractor extractor, CausalBatchRunner runner,
-            CausalEventHub events, AuditLog audit, TransactionTemplate transactions, ObjectMapper json,
-            CausalProperties causal, com.paperflow.settings.ServiceSettingsService settings
-    ) {
-        return new CausalExtractionService(store, extractor, runner, events, audit, transactions, json,
-                () -> settings.current().causal(), causal.maxBatchTargets());
-    }
-
-    @Bean
-    ApplicationRunner causalStartupRunner(CausalBatchRunner runner, CausalReadModelRefresher refresher) {
-        return args -> {
-            runner.reconcileOnStartup();
-            refresher.start(runner::reconcilePublications);
-        };
     }
 
     static String resolveCausalUrl(CausalProperties causal, String mainUrl) {

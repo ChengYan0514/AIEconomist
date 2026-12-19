@@ -6,7 +6,6 @@ import com.paperflow.causal.extraction.CausalExtractionModels.*;
 import com.paperflow.causal.extraction.CausalExtractor;
 import com.paperflow.causal.model.CausalNotFound;
 import com.paperflow.causal.model.IngestionMode;
-import com.paperflow.settings.ServiceSettings;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,7 +27,7 @@ public final class HttpCausalExtractor implements CausalExtractor {
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(5))
             .build();
-    private final Supplier<ServiceSettings> settings;
+    private final Supplier<ExtractorSettings> settings;
     private final URI fallbackBase;
     private final ObjectMapper json;
     private final Duration timeout;
@@ -39,11 +38,11 @@ public final class HttpCausalExtractor implements CausalExtractor {
         this(null, normalizeBase(base), json, timeout, sseEnabled);
     }
 
-    public HttpCausalExtractor(Supplier<ServiceSettings> settings, ObjectMapper json, Duration timeout, boolean sseEnabled) {
+    public HttpCausalExtractor(Supplier<ExtractorSettings> settings, ObjectMapper json, Duration timeout, boolean sseEnabled) {
         this(settings, null, json, timeout, sseEnabled);
     }
 
-    private HttpCausalExtractor(Supplier<ServiceSettings> settings, URI base, ObjectMapper json,
+    private HttpCausalExtractor(Supplier<ExtractorSettings> settings, URI base, ObjectMapper json,
                                 Duration timeout, boolean sseEnabled) {
         this.settings = settings;
         this.fallbackBase = base;
@@ -54,7 +53,7 @@ public final class HttpCausalExtractor implements CausalExtractor {
 
     @Override
     public EngineHealth health() {
-        ServiceSettings current = settings == null ? null : settings.get();
+        ExtractorSettings current = settings == null ? null : settings.get();
         try {
             var request = HttpRequest.newBuilder(baseUri(current).resolve("v1/health"))
                     .timeout(Duration.ofSeconds(2)).GET().build();
@@ -89,7 +88,7 @@ public final class HttpCausalExtractor implements CausalExtractor {
             UUID runId, String workId, IngestionMode mode, int maxCalls, String resumeEngineRunId,
             List<BlockExportRow> blocks
     ) throws IOException, InterruptedException {
-        ServiceSettings current = settings == null ? null : settings.get();
+        ExtractorSettings current = settings == null ? null : settings.get();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("runId", runId.toString());
         body.put("workId", workId);
@@ -168,7 +167,7 @@ public final class HttpCausalExtractor implements CausalExtractor {
         return response.body();
     }
 
-    private URI baseUri(ServiceSettings current) {
+    private URI baseUri(ExtractorSettings current) {
         if (current != null) return normalizeBase(current.causal().url());
         if (settings != null) return normalizeBase(settings.get().causal().url());
         return fallbackBase;
