@@ -44,7 +44,7 @@ class CausalStatusControllerTest {
         var expected = new CausalOverviewStats(3, 5, 1, 2, 14);
         when(jdbc.queryForObject(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(expected);
 
-        var controller = new CausalStatusController(jdbc, facts, new JdbcCausalOverview(jdbc, facts, properties("").hasSeparateDatasource()));
+        var controller = new CausalStatusController(new JdbcCausalOverview(jdbc, facts, properties("").hasSeparateDatasource()));
         var stats = controller.overviewStats(" S123' OR '1'='1 ");
 
         assertThat(stats).isEqualTo(expected);
@@ -76,7 +76,7 @@ class CausalStatusControllerTest {
             return null;
         }).when(jdbc).query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
 
-        var controller = new CausalStatusController(jdbc, facts, new JdbcCausalOverview(jdbc, facts, properties("causal-db.internal").hasSeparateDatasource()));
+        var controller = new CausalStatusController(new JdbcCausalOverview(jdbc, facts, properties("causal-db.internal").hasSeparateDatasource()));
         var stats = controller.overviewStats(null);
 
         assertThat(stats.succeededPapers()).isEqualTo(3);
@@ -109,7 +109,7 @@ class CausalStatusControllerTest {
         });
         when(jdbc.query(anyString(), any(RowMapper.class), eq("missing"))).thenReturn(List.of());
 
-        var controller = new CausalStatusController(jdbc, facts, new JdbcCausalOverview(jdbc, facts, properties("causal-db.internal").hasSeparateDatasource()));
+        var controller = new CausalStatusController(new JdbcCausalOverview(jdbc, facts, properties("causal-db.internal").hasSeparateDatasource()));
         var status = controller.paperStatus("p1");
         assertThat(status.status()).isEqualTo("EXTRACTED");
         assertThat(status.claimCount()).isEqualTo(5);
