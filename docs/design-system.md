@@ -61,7 +61,7 @@
 | `TableDensityControl` / `useTableDensity` | [shared.tsx](../frontend/src/components/shared.tsx) | 紧凑 / 默认 / 舒适三档表格行高切换并持久化至 `localStorage`（`aie.table.density`） |
 | `Drawer` | [drawer.tsx](../frontend/src/components/drawer.tsx) | `580px` / `680px` 右侧抽屉、固定顶部 Tab 栏、`ESC` 关闭与焦点还原 |
 | `Empty` / `TableSkeleton` / `Notice` | [shared.tsx](../frontend/src/components/shared.tsx) | 区分空数据/无搜索结果/无权限/报错状态；骨架屏占位；统一错误与提示横幅 |
-| `CausalForceGraph` | [components.tsx](../frontend/src/causal/components.tsx) | 订阅 `useTheme()`，画布背景、节点、标签底板与因果边颜色自动适配浅/深双主题 |
+| `CausalForceGraph` | [graph-canvas.tsx](../frontend/src/causal/graph-canvas.tsx) | 订阅 `useTheme()`，画布背景、节点、标签底板与因果边颜色自动适配浅/深双主题 |
 
 ---
 
