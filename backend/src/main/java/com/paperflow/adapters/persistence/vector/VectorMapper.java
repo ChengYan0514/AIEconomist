@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.vector;
 
 import com.paperflow.vector.VectorStore;
 import com.paperflow.vector.model.VectorRows.BlockRow;

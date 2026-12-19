@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.causal;
 
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.causal.model.CausalUnavailable;
@@ -7,7 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.Collection;
 import java.util.List;
 
-import static com.paperflow.adapters.persistence.CausalFactSql.*;
+import static com.paperflow.adapters.persistence.causal.CausalFactSql.*;
 
 public final class JdbcCausalFactReader implements CausalFactReader {
     private final JdbcTemplate jdbc;

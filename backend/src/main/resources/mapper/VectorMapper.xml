@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.paperflow.adapters.persistence.VectorMapper">
+<mapper namespace="com.paperflow.adapters.persistence.vector.VectorMapper">
     <sql id="snapshot">
         md5(p.revision::text || '|' || COALESCE(p.published_parse_id::text, '') || '|' ||
             COALESCE(p.source_id, '') || '|' || COALESCE(p.year::text, '0') || '|' || COALESCE(btrim(p.doi), ''))
@@ -8,15 +8,15 @@
     <sql id="eligible">NOT p.archived AND p.status = 'PUBLISHED'</sql>
     <sql id="status">
         CASE
-            WHEN (<include refid="com.paperflow.adapters.persistence.VectorMapper.eligible"/>) AND EXISTS (
+            WHEN (<include refid="com.paperflow.adapters.persistence.vector.VectorMapper.eligible"/>) AND EXISTS (
                 SELECT 1 FROM v2_job_item i WHERE i.paper_id = p.paper_id AND i.kind = 'VECTORIZE'
                     AND i.kind != 'ORIGINAL_IMPORT' AND i.state IN ('QUEUED', 'RUNNING')
             ) THEN 'VECTORIZING'
-            WHEN v.state = 'INDEXED' AND (NOT (<include refid="com.paperflow.adapters.persistence.VectorMapper.eligible"/>) OR v.collection_name != ${collectionParam}
-                OR v.snapshot_hash != <include refid="com.paperflow.adapters.persistence.VectorMapper.snapshot"/>) THEN 'STALE'
-            WHEN NOT (<include refid="com.paperflow.adapters.persistence.VectorMapper.eligible"/>) THEN 'PREREQUISITE_MISSING'
+            WHEN v.state = 'INDEXED' AND (NOT (<include refid="com.paperflow.adapters.persistence.vector.VectorMapper.eligible"/>) OR v.collection_name != ${collectionParam}
+                OR v.snapshot_hash != <include refid="com.paperflow.adapters.persistence.vector.VectorMapper.snapshot"/>) THEN 'STALE'
+            WHEN NOT (<include refid="com.paperflow.adapters.persistence.vector.VectorMapper.eligible"/>) THEN 'PREREQUISITE_MISSING'
             WHEN v.state = 'INDEXED' THEN 'INDEXED'
-            WHEN v.state = 'FAILED' AND v.snapshot_hash = <include refid="com.paperflow.adapters.persistence.VectorMapper.snapshot"/> THEN 'FAILED'
+            WHEN v.state = 'FAILED' AND v.snapshot_hash = <include refid="com.paperflow.adapters.persistence.vector.VectorMapper.snapshot"/> THEN 'FAILED'
             ELSE 'UNINDEXED'
         END
     </sql>

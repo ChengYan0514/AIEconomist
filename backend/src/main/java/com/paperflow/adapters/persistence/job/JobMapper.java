@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.job;
 
 import com.paperflow.job.JobStore;
 

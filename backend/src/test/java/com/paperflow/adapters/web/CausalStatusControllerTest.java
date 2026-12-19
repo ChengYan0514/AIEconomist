@@ -6,7 +6,7 @@ import com.paperflow.causal.graph.CausalFactReader.PaperSummaryRow;
 import com.paperflow.causal.model.CausalOverviewStats;
 import com.paperflow.causal.model.IngestionMode;
 import com.paperflow.main.CausalProperties;
-import com.paperflow.adapters.persistence.JdbcCausalOverview;
+import com.paperflow.adapters.persistence.causal.JdbcCausalOverview;
 import com.paperflow.paper.model.PaperNotFound;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;

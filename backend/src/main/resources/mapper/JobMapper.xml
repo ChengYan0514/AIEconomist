@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.paperflow.adapters.persistence.JobMapper">
+<mapper namespace="com.paperflow.adapters.persistence.job.JobMapper">
     <sql id="retryableInput">
         kind != 'PUBLISH' AND (kind != 'ORIGINAL_IMPORT' OR input != '{}'::jsonb)
     </sql>

@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.causal;
 
 import com.paperflow.causal.graph.CausalProjection.Facts;
 import com.paperflow.causal.graph.CausalProjection.Scope;

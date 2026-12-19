@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.library;
 
 import com.paperflow.paper.manage.PaperStore;
 import com.paperflow.library.PaperDetail;

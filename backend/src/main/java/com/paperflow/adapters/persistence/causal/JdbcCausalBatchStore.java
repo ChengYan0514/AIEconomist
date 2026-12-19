@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.causal;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.causal.extraction.CausalBatchStore;

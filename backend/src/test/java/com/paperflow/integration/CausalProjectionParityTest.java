@@ -1,8 +1,8 @@
 package com.paperflow.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.paperflow.adapters.persistence.JdbcCausalProjectionSource;
-import com.paperflow.adapters.persistence.JdbcCausalReadModelStore;
+import com.paperflow.adapters.persistence.causal.JdbcCausalProjectionSource;
+import com.paperflow.adapters.persistence.causal.JdbcCausalReadModelStore;
 import com.paperflow.causal.graph.CausalReadModelRefresher;
 import com.paperflow.causal.graph.CausalRefreshSchedule;
 import org.flywaydb.core.Flyway;

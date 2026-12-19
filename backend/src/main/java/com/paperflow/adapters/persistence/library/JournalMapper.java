@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.library;
 
 import com.paperflow.paper.journal.JournalStore;
 import com.paperflow.paper.journal.JournalSummary;

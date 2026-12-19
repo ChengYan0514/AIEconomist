@@ -2,10 +2,10 @@ package com.paperflow.main;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paperflow.adapters.causal.StwCsvLoader;
-import com.paperflow.adapters.persistence.JdbcCausalFactReader;
-import com.paperflow.adapters.persistence.JdbcCausalOverview;
-import com.paperflow.adapters.persistence.JdbcCausalReadModelStore;
-import com.paperflow.adapters.persistence.JdbcCausalProjectionSource;
+import com.paperflow.adapters.persistence.causal.JdbcCausalFactReader;
+import com.paperflow.adapters.persistence.causal.JdbcCausalOverview;
+import com.paperflow.adapters.persistence.causal.JdbcCausalReadModelStore;
+import com.paperflow.adapters.persistence.causal.JdbcCausalProjectionSource;
 import com.paperflow.audit.AuditLog;
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.causal.graph.CausalGraphService;

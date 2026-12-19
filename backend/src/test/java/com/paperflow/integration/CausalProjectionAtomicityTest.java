@@ -1,6 +1,6 @@
 package com.paperflow.integration;
 
-import com.paperflow.adapters.persistence.JdbcCausalReadModelStore;
+import com.paperflow.adapters.persistence.causal.JdbcCausalReadModelStore;
 import com.paperflow.causal.graph.CausalProjection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.paperflow.adapters.persistence.PaperMapper">
+<mapper namespace="com.paperflow.adapters.persistence.library.PaperMapper">
     <resultMap id="core" type="com.paperflow.paper.model.Paper"/>
     <resultMap id="paperDetail" type="com.paperflow.library.PaperDetail">
         <constructor>
@@ -104,7 +104,7 @@
     <sql id="vectorJoins">
         LEFT JOIN v2_paper_vector v ON v.paper_id = p.paper_id
         CROSS JOIN LATERAL (
-            SELECT <include refid="com.paperflow.adapters.persistence.VectorMapper.status">
+            SELECT <include refid="com.paperflow.adapters.persistence.vector.VectorMapper.status">
                 <property name="collectionParam" value="#{filter.vectorCollection}"/>
             </include> AS vector_status
         ) vs

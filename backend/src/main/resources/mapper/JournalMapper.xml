@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.paperflow.adapters.persistence.JournalMapper">
+<mapper namespace="com.paperflow.adapters.persistence.library.JournalMapper">
     <sql id="paperStatusExpr">
         CASE
             WHEN v.published_parse_id IS NOT NULL OR (v.file_revision = 0 AND v.legacy_status = 'PUBLISHED') THEN 'PUBLISHED'

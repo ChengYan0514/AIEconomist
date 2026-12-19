@@ -223,11 +223,11 @@ md5(
 | `vector/TextChunker` | 纯函数式分节、重叠切分、Unicode/UTF-8 上限控制与 `content_hash` 计算（零外部依赖，极易单测）。 |
 | `vector/VectorPipeline` | 四级跨论文向量化流水线（批读 → 并行切块 → 并发攒批嵌入 → 批量 `upsert` → 批量 CAS 提交与异步清理）。 |
 | `vector/VectorSyncService` | 16 并发轻量存量对账与 `unnest` 批量认领。 |
-| `vector/VectorSearchService` | 混合检索编排、单次批量主键校验与 `overview` / `remove` / 兜底清理。 |
+| `vector/VectorSearchService` | 混合检索编排、单次批量主键校验与 `overview`。候选归属由 `VisibleVectorHits` 校验，移除与清理由 `VectorRemoval` 和 `VectorCleanup` 负责。 |
 | `vector/VectorJobWorker` | 独立有界定时执行器：批量领取 `VECTORIZE`（64 篇/批）与单活执行 `VECTOR_SYNC`，与常规 `JobWorker` 彻底隔离。 |
 | `adapters/vector/MilvusRestClient` | 薄封装 Milvus REST v2（`upsert`、`delete`、`query`、`hybrid_search`、`describe/stats`），原始 `float[]` 流式序列化。 |
 | `adapters/vector/EmbeddingRestClient` | 并发 OpenAI `/embeddings` 客户端、原始 `float[2048]` 校验与 L2 归一化、Milvus 实时抽样兼容探针。 |
-| `adapters/persistence/VectorMapper`（+ XML） | 单表 `v2_paper_vector` 批量 CAS 读写、批量拉全文块、概览聚合与检索主键校验。 |
+| `adapters/persistence/vector/VectorMapper`（+ XML） | 单表 `v2_paper_vector` 批量 CAS 读写、批量拉全文块、概览聚合与检索主键校验。 |
 | `adapters/web/VectorController` + `main/VectorConfiguration` | REST 端点暴露与 Spring 集中依赖装配。 |
 
 ## 十、性能对比与验收清单

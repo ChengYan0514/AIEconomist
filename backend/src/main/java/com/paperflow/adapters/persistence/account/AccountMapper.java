@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.account;
 
 import com.paperflow.account.Accounts;
 import com.paperflow.account.model.AccountAccess;

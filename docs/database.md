@@ -50,7 +50,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `must_change_password` | `boolean`，必填，默认 `false` | 新建或重置临时密码后是否要求本人改密。 |
 | `credential_version` | `bigint`，必填，默认 `0` | 启停、重置或改密时递增，用于即时失效旧会话。 |
 
-索引：`v2_admin_role_username (role, username)`。启动时可由 `PAPERFLOW_ADMIN_USERNAME` / `PAPERFLOW_ADMIN_PASSWORD` 初始化缺失的系统管理员；用户资料变更、启停和重置密码均与审计事件在同一事务内提交，并通过 PostgreSQL 事务锁确保始终保留至少一名启用的系统管理员。[用户迁移](../backend/src/main/resources/db/migration/V3__platform_users.sql) · [账号查询](../backend/src/main/java/com/paperflow/adapters/persistence/AccountMapper.java) · [安全配置](../backend/src/main/java/com/paperflow/main/SecurityConfiguration.java)
+索引：`v2_admin_role_username (role, username)`。启动时可由 `PAPERFLOW_ADMIN_USERNAME` / `PAPERFLOW_ADMIN_PASSWORD` 初始化缺失的系统管理员；用户资料变更、启停和重置密码均与审计事件在同一事务内提交，并通过 PostgreSQL 事务锁确保始终保留至少一名启用的系统管理员。[用户迁移](../backend/src/main/resources/db/migration/V3__platform_users.sql) · [账号查询](../backend/src/main/java/com/paperflow/adapters/persistence/account/AccountMapper.java) · [安全配置](../backend/src/main/java/com/paperflow/main/SecurityConfiguration.java)
 
 #### `v2_role`
 
@@ -61,7 +61,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `description` | `varchar(500)`，必填 | 角色说明。 |
 | `permissions` | `text[]`，必填，默认 `'{}'` | 自定义角色的权限集合（允许范围见 `V8` 约束，含常规、因果与客户端权限）；内置角色为空数组，权限由应用代码固定定义。 |
 
-外键 `v2_admin_role_fk` 保护所有已分配给用户的角色不被误删。[角色迁移](../backend/src/main/resources/db/migration/V4__platform_roles.sql) · [角色查询](../backend/src/main/java/com/paperflow/adapters/persistence/RoleMapper.java)
+外键 `v2_admin_role_fk` 保护所有已分配给用户的角色不被误删。[角色迁移](../backend/src/main/resources/db/migration/V4__platform_roles.sql) · [角色查询](../backend/src/main/java/com/paperflow/adapters/persistence/account/RoleMapper.java)
 
 #### `v2_audit_event`
 
@@ -198,7 +198,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `cancelled` | `boolean`，必填，默认 `false` | 批次取消标记。 |
 | `created_at`、`finished_at` | `timestamptz` | 创建与完成时间。 |
 
-索引：`v2_causal_batch_recent (created_at DESC, batch_id DESC)`。操作者由 `v2_audit_event` 统一记录。[因果批次持久化](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalBatchStore.java)
+索引：`v2_causal_batch_recent (created_at DESC, batch_id DESC)`。操作者由 `v2_audit_event` 统一记录。[因果批次持久化](../backend/src/main/java/com/paperflow/adapters/persistence/causal/JdbcCausalBatchStore.java)
 
 #### `v2_causal_run`
 
@@ -228,7 +228,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `subfields` | `text[]`，必填，默认 `'{}'` | 关联作品所属的学科子领域数组。 |
 | `revision` | `bigint`，必填 | 构建该读模型时的 `causal_dataset_revision.revision`。 |
 
-索引：排序索引 `v2_causal_edge_rank (record_count DESC, paper_count DESC, claim_id ASC)`、子领域 `GIN` 索引 `v2_causal_edge_subfields`，以及 `lower(cause_standard)` / `lower(effect_standard)` 检索索引。[因果读模型存储](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalReadModelStore.java)
+索引：排序索引 `v2_causal_edge_rank (record_count DESC, paper_count DESC, claim_id ASC)`、子领域 `GIN` 索引 `v2_causal_edge_subfields`，以及 `lower(cause_standard)` / `lower(effect_standard)` 检索索引。[因果读模型存储](../backend/src/main/java/com/paperflow/adapters/persistence/causal/JdbcCausalReadModelStore.java)
 
 #### `v2_causal_snapshot`
 
@@ -239,7 +239,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 | `payload` | `jsonb`，必填 | 预聚合后的概览、默认图谱或领域分析结果。 |
 | `refreshed_at` | `timestamptz`，必填，默认 `now()` | 最近刷新时间。 |
 
-每次发布递增 `causal_dataset_revision` 后后台异步重算 `v2_causal_edge_index` 与 `v2_causal_snapshot`，重启后直接命中持久化快照。[因果读模型存储](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalReadModelStore.java)
+每次发布递增 `causal_dataset_revision` 后后台异步重算 `v2_causal_edge_index` 与 `v2_causal_snapshot`，重启后直接命中持久化快照。[因果读模型存储](../backend/src/main/java/com/paperflow/adapters/persistence/causal/JdbcCausalReadModelStore.java)
 
 ### 客户端工作区
 
@@ -295,7 +295,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 
 ## OpenAlex 本地作品库（原地读写）
 
-按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md)，系统直接原地读写下列 4 张规范化 OpenAlex 表，不再维护 `v2_openalex_*` 副本。[OpenAlex 查询与写入](../backend/src/main/resources/mapper/OpenAlexMapper.xml) · [期刊查询](../backend/src/main/resources/mapper/JournalMapper.xml) · [因果作品元数据查询](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalWorkMetaQuery.java)
+按 [ADR 0004](adr/0004-consolidate-paper-and-openalex-tables.md)，系统直接原地读写下列 4 张规范化 OpenAlex 表，不再维护 `v2_openalex_*` 副本。[OpenAlex 查询与写入](../backend/src/main/resources/mapper/OpenAlexMapper.xml) · [期刊查询](../backend/src/main/resources/mapper/JournalMapper.xml) · [因果作品元数据查询](../backend/src/main/java/com/paperflow/adapters/persistence/causal/JdbcCausalWorkMetaQuery.java)
 
 | 表名 | 主键 / 外键与索引 | 核心字段与用途 |
 | --- | --- | --- |
@@ -310,7 +310,7 @@ v2 迁移演进：`V1` 创建基础业务表与 `v2_paper_read` 视图；`V2` �
 
 ## 因果事实与发布控制表（原地共享读写）
 
-按 [ADR 0002](adr/0002-causal-fact-write-boundary.md)，下列必备表原地承载历史与新增因果知识，由 `JdbcCausalFactReader` 读取、`JdbcCausalFactWriter` 以事务幂等方式写入。[因果读取](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalFactReader.java) · [因果写入](../backend/src/main/java/com/paperflow/adapters/persistence/JdbcCausalFactWriter.java)
+按 [ADR 0002](adr/0002-causal-fact-write-boundary.md)，下列必备表原地承载历史与新增因果知识，由 `JdbcCausalFactReader` 读取、`JdbcCausalFactWriter` 以事务幂等方式写入。[因果读取](../backend/src/main/java/com/paperflow/adapters/persistence/causal/JdbcCausalFactReader.java) · [因果写入](../backend/src/main/java/com/paperflow/adapters/persistence/causal/JdbcCausalFactWriter.java)
 
 | 表名 | 主键 / 关键约束 | 核心字段与用途 |
 | --- | --- | --- |

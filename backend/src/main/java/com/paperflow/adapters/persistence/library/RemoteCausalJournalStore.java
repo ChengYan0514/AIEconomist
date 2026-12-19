@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.library;
 
 import com.paperflow.causal.graph.CausalFactReader;
 import com.paperflow.causal.graph.CausalReadModelStore;

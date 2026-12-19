@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.causal;
 
 import com.paperflow.causal.extraction.CausalExtractionModels.ClaimPayloadRow;
 import com.paperflow.causal.extraction.CausalFactWriter;
@@ -10,7 +10,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 
-import static com.paperflow.adapters.persistence.CausalFactSql.bigintArray;
+import static com.paperflow.adapters.persistence.causal.CausalFactSql.bigintArray;
 
 public final class JdbcCausalFactWriter implements CausalFactWriter {
     private static final int MAX_ATTEMPTS = 3;

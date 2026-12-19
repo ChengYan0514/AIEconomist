@@ -1,4 +1,4 @@
-package com.paperflow.adapters.persistence;
+package com.paperflow.adapters.persistence.account;
 
 import com.paperflow.account.Roles;
 import com.paperflow.account.model.Permission;

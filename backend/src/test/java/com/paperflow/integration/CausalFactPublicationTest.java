@@ -1,6 +1,6 @@
 package com.paperflow.integration;
 
-import com.paperflow.adapters.persistence.JdbcCausalFactWriter;
+import com.paperflow.adapters.persistence.causal.JdbcCausalFactWriter;
 import com.paperflow.causal.extraction.CausalExtractionModels.ClaimPayloadRow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
