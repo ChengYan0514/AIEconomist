@@ -6,7 +6,10 @@ import com.paperflow.causal.model.CausalUnavailable;
 import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionException;
 
+import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 final class CausalPaperStatistics {
     private final CausalReadModelStore projection;
@@ -22,6 +25,19 @@ final class CausalPaperStatistics {
     CausalClaimSnapshot claims() {
         if (projected()) return CausalClaimSnapshot.PROJECTED;
         return separate ? live(() -> CausalClaimSnapshot.from(facts)) : null;
+    }
+
+    CausalClaimSnapshot claimsForSource(Supplier<List<String>> works) {
+        if (projected()) return CausalClaimSnapshot.PROJECTED;
+        if (!separate) return null;
+        var ids = works.get();
+        return live(() -> CausalClaimSnapshot.from(facts.paperClaimCounts(ids)));
+    }
+
+    Map<String, Integer> counts(List<String> workIds) {
+        if (workIds.isEmpty()) return Map.of();
+        return live(() -> facts.paperClaimCounts(workIds)).stream()
+                .collect(Collectors.toMap(CausalFactReader.NamedCountRow::name, row -> Math.toIntExact(row.count())));
     }
 
     boolean projected() {

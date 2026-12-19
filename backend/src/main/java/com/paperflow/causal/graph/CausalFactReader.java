@@ -57,4 +57,5 @@ public interface CausalFactReader {
     List<RawClaimRow> listClaimsByWorkId(String workId);
     PaperSummaryRow findPaperSummary(String workId);
     List<NamedCountRow> listPaperClaimCounts();
+    List<NamedCountRow> paperClaimCounts(List<String> workIds);
 }

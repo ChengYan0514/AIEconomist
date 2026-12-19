@@ -50,8 +50,25 @@ public final class RemoteCausalPaperStore implements PaperQueryStore {
     }
 
     @Override
-    public List<PaperDetail> list(String schema, PaperFilter filter, long offset, int size) {
-        return mapper.listWithClaims(schema, filter, offset, size, statistics.claims());
+    public Page list(String schema, PaperFilter filter, long offset, int size) {
+        if (filter.causalStatus() == null && separate && !statistics.projected()) {
+            var rows = mapper.listWithClaims(schema, filter, offset, size, CausalClaimSnapshot.EMPTY);
+            return new Page(enrich(rows), mapper.countWithClaims(filter, CausalClaimSnapshot.EMPTY));
+        }
+        // Filtering and counting must share the same remote snapshot.
+        var claims = filter.causalStatus() == null && separate ? CausalClaimSnapshot.PROJECTED : statistics.claims();
+        return new Page(mapper.listWithClaims(schema, filter, offset, size, claims),
+                mapper.countWithClaims(filter, filter.causalStatus() == null ? CausalClaimSnapshot.EMPTY : claims));
+    }
+
+    private List<PaperDetail> enrich(List<PaperDetail> rows) {
+        var ids = rows.stream().map(row -> row.paper().matchedWorkId())
+                .filter(id -> id != null && !id.isBlank()).distinct().toList();
+        var counts = statistics.counts(ids);
+        return rows.stream().map(row -> {
+            var id = row.paper().matchedWorkId();
+            return id == null ? row : row.withCausalClaims(counts.getOrDefault(id, 0));
+        }).toList();
     }
 
     @Override
@@ -60,14 +77,6 @@ public final class RemoteCausalPaperStore implements PaperQueryStore {
                 ? CausalClaimSnapshot.EMPTY
                 : statistics.claims();
         return mapper.exportWithClaims(schema, filter, claims, output);
-    }
-
-    @Override
-    public long count(PaperFilter filter) {
-        CausalClaimSnapshot claims = filter.causalStatus() == null
-                ? CausalClaimSnapshot.EMPTY
-                : statistics.claims();
-        return mapper.countWithClaims(filter, claims);
     }
 
     @Override public List<StatusCount> activeStatusCounts() { return mapper.activeStatusCounts(); }

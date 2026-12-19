@@ -29,7 +29,8 @@ public final class RemoteCausalJournalStore implements JournalStore {
 
     @Override
     public JournalSummary get(String schema, String sourceId) {
-        return mapper.getWithClaims(schema, sourceId, statistics.claims());
+        var claims = statistics.claimsForSource(() -> mapper.matchedWorks(sourceId));
+        return mapper.getWithClaims(schema, sourceId, claims);
     }
 
     @Override

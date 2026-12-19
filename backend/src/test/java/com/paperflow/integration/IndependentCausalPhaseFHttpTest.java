@@ -129,6 +129,8 @@ class IndependentCausalPhaseFHttpTest {
     }
 
     private void assertLiveStatsAndExport() throws Exception {
+        mvc.perform(get("/api/papers").session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.paperId == 'legacy-001')].causalClaimCount").value(3));
         mvc.perform(get("/api/papers").param("causalStatus", "EXTRACTED").session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[?(@.paperId == 'legacy-001')].causalClaimCount").value(3));
         mvc.perform(get("/api/journals/S123").session(admin)).andExpect(status().isOk())

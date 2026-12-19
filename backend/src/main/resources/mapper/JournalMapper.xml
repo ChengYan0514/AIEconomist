@@ -133,6 +133,10 @@
         LEFT JOIN ${schema}.sources os ON os.id = g.source_id
     </select>
 
+    <select id="matchedWorks" resultType="string">
+        SELECT DISTINCT matched_work_id FROM v2_paper
+        WHERE source_id = #{sourceId} AND matched_work_id IS NOT NULL
+    </select>
     <select id="getWithClaims" resultType="com.paperflow.paper.journal.JournalSummary">
         WITH target_papers AS (
             SELECT v.paper_id, v.source_id, v.publication_year, v.archived_at, v.matched_work_id,

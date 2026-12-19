@@ -44,9 +44,10 @@ public class PaperController {
     Page<PaperView> list(@ModelAttribute PaperFilters criteria,
                         @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
         PaperFilter filter = criteria.toFilter(vectors.collection());
-        var rows = queries.list(filter, Page.offset(page, size), size).stream()
+        var result = queries.list(filter, Page.offset(page, size), size);
+        var rows = result.items().stream()
                 .map(row -> PaperView.from(row, row.paper().originalPath() != null)).toList();
-        return new Page<>(rows, page, size, queries.count(filter));
+        return new Page<>(rows, page, size, result.total());
     }
 
     @GetMapping("/{paperId}")

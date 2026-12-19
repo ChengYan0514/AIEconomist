@@ -174,6 +174,16 @@ public final class JdbcCausalFactReader implements CausalFactReader {
     }
 
     @Override
+    public List<NamedCountRow> paperClaimCounts(List<String> workIds) {
+        if (workIds.isEmpty()) return List.of();
+        return jdbc.query("""
+                SELECT paper_id, COUNT(*) FROM paper_claim_table
+                WHERE paper_id = ANY(?) GROUP BY paper_id
+                """, ps -> ps.setArray(1, ps.getConnection().createArrayOf("varchar", workIds.toArray())),
+                (rs, i) -> new NamedCountRow(rs.getString(1), rs.getLong(2)));
+    }
+
+    @Override
     public List<NamedCountRow> listPaperClaimCounts() {
         return jdbc.query("SELECT paper_id, COUNT(*) FROM paper_claim_table GROUP BY paper_id",
                 (rs, i) -> new NamedCountRow(rs.getString(1), rs.getLong(2)));

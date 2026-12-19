@@ -22,7 +22,10 @@ public record CausalClaimSnapshot(String[] workIds, Long[] counts, boolean proje
     }
 
     public static CausalClaimSnapshot from(CausalFactReader reader) {
-        List<CausalFactReader.NamedCountRow> rows = reader.listPaperClaimCounts();
+        return from(reader.listPaperClaimCounts());
+    }
+
+    static CausalClaimSnapshot from(List<CausalFactReader.NamedCountRow> rows) {
         if (rows == null || rows.isEmpty()) return EMPTY;
         String[] ids = new String[rows.size()];
         Long[] counts = new Long[rows.size()];

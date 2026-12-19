@@ -49,13 +49,19 @@ class RemoteCausalStoreTest {
         assertThat(loaded.causalClaimCount()).isEqualTo(3);
 
         var plainFilter = new PaperFilter(null, null, null, null, null, false);
-        store.count(plainFilter);
+        when(mapper.listWithClaims("s", plainFilter, 0, 20, CausalClaimSnapshot.EMPTY))
+                .thenReturn(List.of(basePaper, basePaper));
+        when(facts.paperClaimCounts(List.of("W1"))).thenReturn(List.of(new NamedCountRow("W1", 5)));
+        var page = store.list("s", plainFilter, 0, 20);
+        assertThat(page.items()).extracting(PaperDetail::causalClaimCount).containsExactly(5, 5);
+        verify(facts).paperClaimCounts(List.of("W1"));
         verify(mapper).countWithClaims(plainFilter, CausalClaimSnapshot.EMPTY);
 
         var causalFilter = new PaperFilter(null, null, null, null, null, CausalStatus.EXTRACTED, false);
-        store.count(causalFilter);
+        store.list("s", causalFilter, 0, 20);
         ArgumentCaptor<CausalClaimSnapshot> captor = ArgumentCaptor.forClass(CausalClaimSnapshot.class);
         verify(mapper).countWithClaims(eq(causalFilter), captor.capture());
+        verify(mapper).listWithClaims("s", causalFilter, 0, 20, captor.getValue());
         assertThat(captor.getValue().workIds()).containsExactly("W1", "W3");
     }
 

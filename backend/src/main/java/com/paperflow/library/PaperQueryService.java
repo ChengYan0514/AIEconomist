@@ -6,7 +6,6 @@ import com.paperflow.paper.model.PaperStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -34,12 +33,8 @@ public final class PaperQueryService {
         return detail;
     }
 
-    public List<PaperDetail> list(PaperFilter filter, long offset, int limit) {
+    public PaperQueryStore.Page list(PaperFilter filter, long offset, int limit) {
         return papers.list(openalexSchema, filter, offset, limit);
-    }
-
-    public long count(PaperFilter filter) {
-        return papers.count(filter);
     }
 
     public Map<PaperStatus, Long> statusCounts() {
