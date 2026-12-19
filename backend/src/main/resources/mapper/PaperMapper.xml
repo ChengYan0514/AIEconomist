@@ -4,7 +4,7 @@
     <resultMap id="core" type="com.paperflow.paper.model.Paper"/>
     <resultMap id="paperDetail" type="com.paperflow.library.PaperDetail">
         <constructor>
-            <arg resultMap="core" javaType="com.paperflow.paper.model.Paper"/>
+            <idArg column="paper_id" resultMap="core" javaType="com.paperflow.paper.model.Paper"/>
             <arg column="status" javaType="com.paperflow.paper.model.PaperStatus"/>
             <arg column="causal_status" javaType="com.paperflow.paper.model.CausalStatus"/>
             <arg column="causal_claim_count" javaType="_int"/>

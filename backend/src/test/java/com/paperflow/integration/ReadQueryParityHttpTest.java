@@ -92,6 +92,14 @@ class ReadQueryParityHttpTest {
         var admin = session;
         var criteria = Map.of("q", query, "archived", archived, "sourceId", "S123", "yearFrom", "2024",
                 "status", "PUBLISHED", "causalStatus", causal);
+        var entirePage = get("/api/papers").session(admin);
+        criteria.forEach((key, value) -> entirePage.param(key, value));
+        var resultPage = mvc.perform(entirePage).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(expected.length))
+                .andExpect(jsonPath("$.items.length()").value(expected.length));
+        for (int i = 0; i < expected.length; i++) {
+            resultPage.andExpect(jsonPath("$.items[" + i + "].paperId").value(expected[i]));
+        }
         var export = get("/api/papers/export").session(admin);
         criteria.forEach((key, value) -> export.param(key, value));
         for (int page = 0; page < Math.max(1, expected.length); page++) {
