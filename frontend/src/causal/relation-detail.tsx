@@ -3,7 +3,9 @@ import { ApiError, useQuery } from "../api"
 import { Empty, Loading, Notice } from "../components/shared"
 import { useTheme } from "../components/theme"
 import { SectionHeader } from "../components/workspace"
-import { EvidenceTable, SignBadge, signColor, TooltipText } from "./components"
+import { EvidenceTable } from "./evidence-tables"
+import { SignBadge, signColor } from "./sign"
+import { TooltipText } from "./tooltips"
 import { variablePath, type CausalEdgeDetail } from "./types"
 
 export function CausalRelationDetailPage({ cause, effect, claimId }: { cause?: string; effect?: string; claimId?: string }) {

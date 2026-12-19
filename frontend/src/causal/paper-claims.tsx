@@ -5,7 +5,8 @@ import { Empty, Loading, Notice } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { SectionHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
-import { CausalForceGraph, EvidenceTable } from "./components"
+import { CausalForceGraph } from "./graph-canvas"
+import { EvidenceTable } from "./evidence-tables"
 import type { CausalPaperDetail } from "./types"
 
 export function CausalPaperClaimsPage({ workId }: { workId: string }) {

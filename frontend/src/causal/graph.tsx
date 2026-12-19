@@ -6,7 +6,11 @@ import { Button } from "../components/ui/button"
 import { SectionHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
 import { navigate, useLocation } from "../router"
-import { CausalForceGraph, EdgeTable, HelpTip, StwAutocomplete, SubfieldMultiSelect } from "./components"
+import { CausalForceGraph } from "./graph-canvas"
+import { EdgeTable } from "./evidence-tables"
+import { HelpTip } from "./tooltips"
+import { StwAutocomplete } from "./stw-autocomplete"
+import { SubfieldMultiSelect } from "./subfield-select"
 import {
   relationPath, type CausalGraphData, type CausalGraphSummary, type CausalRefreshResult,
 } from "./types"

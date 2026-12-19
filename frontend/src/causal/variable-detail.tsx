@@ -3,7 +3,9 @@ import { useMemo } from "react"
 import { useQuery } from "../api"
 import { Loading, Notice } from "../components/shared"
 import { SectionHeader } from "../components/workspace"
-import { CausalForceGraph, EdgeTable, TooltipText } from "./components"
+import { CausalForceGraph } from "./graph-canvas"
+import { EdgeTable } from "./evidence-tables"
+import { TooltipText } from "./tooltips"
 import type { CausalGraphData, CausalNodeDetail } from "./types"
 
 export function CausalVariableDetailPage({ variable }: { variable: string }) {

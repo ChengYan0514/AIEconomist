@@ -1,8 +1,20 @@
-import { Archive, ArrowLeft, BookOpen, ClipboardList, Database, Download, ExternalLink, FileText, ListTree, Network, Pencil, RotateCcw, ScanText, Sparkles, UploadCloud } from "lucide-react"
-import { lazy, Suspense, useState } from "react"
+import {
+  Archive,
+  ArrowLeft,
+  BookOpen,
+  ClipboardList,
+  Database,
+  Download,
+  ExternalLink,
+  FileText,
+  Pencil,
+  RotateCcw,
+  ScanText,
+  UploadCloud,
+} from "lucide-react"
+import { useState } from "react"
 import { api, dateLabel, errorMessage, jobPath, paperPath, params, useQuery } from "../api"
-import { paperClaimsPath, type CausalPaperSummary, type PaperCausalStatusInfo, type RunReviewDraft } from "../causal/types"
-import { Chip, CopyButton, Empty, isUnparsedPaperTitle, JobChip, Loading, Modal, Notice, Pagination, StatusBadge, jobKinds, useTableDensity } from "../components/shared"
+import { Chip, CopyButton, Empty, isUnparsedPaperTitle, Loading, Modal, Notice } from "../components/shared"
 import { Button } from "../components/ui/button"
 import { PageHeader } from "../components/workspace"
 import { usePermissions } from "../permissions"
@@ -12,7 +24,9 @@ import { MetadataForm, ReplaceOriginal } from "./forms"
 import { PaperVectorPanel } from "./vector"
 import { OriginalPreview } from "./original-preview"
 
-const ReviewWorkbenchModal = lazy(() => import("../causal/review-workbench").then((m) => ({ default: m.ReviewWorkbenchModal })))
+import { CausalPaperCard } from "./causal-card"
+import { PaperHistory } from "./history"
+import { Reader } from "./reader"
 
 export function PaperDetail({ id }: { id: string }) {
   const { can, canJob } = usePermissions()
@@ -138,309 +152,4 @@ export function PaperDetail({ id }: { id: string }) {
       </div>
     </Modal>}
   </>
-}
-
-function CausalPaperCard({ paper, canExtract }: { paper: Paper; canExtract: boolean }) {
-  const workId = paper.matchedWorkId
-  const summary = useQuery<CausalPaperSummary>(workId ? "/causal/papers/" + encodeURIComponent(workId) + "/summary" : null)
-  const causalStatusRes = useQuery<PaperCausalStatusInfo>("/causal/papers/status/" + encodeURIComponent(paper.paperId))
-  const cInfo = causalStatusRes.data
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  const [loadingReview, setLoadingReview] = useState(false)
-  const [reviewDraft, setReviewDraft] = useState<RunReviewDraft | null>(null)
-
-  const canStart = canExtract && !paper.archived && paper.status === "PUBLISHED" && Boolean(workId)
-
-  async function openReview() {
-    if (!cInfo?.activeRunId) return
-    setLoadingReview(true)
-    setError("")
-    try {
-      const draft = await api<RunReviewDraft>(`/causal/runs/${encodeURIComponent(cInfo.activeRunId)}/review`)
-      setReviewDraft(draft)
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setLoadingReview(false)
-    }
-  }
-
-  async function handleDirectExtract() {
-    setBusy(true)
-    setError("")
-    try {
-      await api("/causal/extractions", {
-        method: "POST",
-        body: JSON.stringify({
-          target: { mode: "PAPER_IDS", paperIds: [paper.paperId] },
-          ingestionMode: "RAW",
-          reviewPolicy: "MANUAL_REVIEW",
-        }),
-      })
-      causalStatusRes.reload()
-      summary.reload()
-    } catch (e: any) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const status = cInfo?.status ?? (canStart ? "NOT_EXTRACTED" : "PREREQUISITE_MISSING")
-
-  return <section className="panel detail-card">
-    <div className="detail-card-title">
-      <Network size={16} strokeWidth={1.7} aria-hidden="true" />
-      <h2>因果声明 (04 LLM因果抽取)</h2>
-    </div>
-
-    {error && <Notice error>{error}</Notice>}
-
-    {status === "PREREQUISITE_MISSING" && (
-      <p className="muted text-sm leading-relaxed">
-        前置未完成：需先关联 OpenAlex 作品并完成全文解析发布，方可进行因果声明抽取。
-      </p>
-    )}
-
-    {status === "NOT_EXTRACTED" && (
-      <div>
-        <p className="muted text-sm leading-relaxed mb-3">
-          该论文已完成全文发布与书目关联，尚未进行 LLM 因果声明抽取。
-        </p>
-        <div className="card-actions">
-          {canExtract && (
-            <Button type="button" disabled={busy} onClick={handleDirectExtract}>
-              <Sparkles size={14} aria-hidden="true" />抽取
-            </Button>
-          )}
-        </div>
-      </div>
-    )}
-
-    {status === "EXTRACTING" && (
-      <div>
-        <div className="mb-2">
-          <StatusBadge tone="processing" label="LLM 抽取因果知识中..." pulse />
-        </div>
-        <p className="muted text-sm leading-relaxed">
-          正在调用大模型进行因果声明抽取与分析，请稍候...
-        </p>
-      </div>
-    )}
-
-    {status === "PENDING_REVIEW" && (
-      <div>
-        <div className="mb-2">
-          <StatusBadge tone="warning" label="抽取完成待人工审核" />
-        </div>
-        <p className="muted text-sm leading-relaxed mb-3">
-          模型已完成阶段抽取，等待人工审核确认后入库。
-        </p>
-        <div className="card-actions">
-          {canExtract && cInfo?.activeRunId && (
-            <Button type="button" disabled={loadingReview} onClick={openReview}>
-              {loadingReview ? "正在加载审核草稿…" : "打开审核表单"}
-            </Button>
-          )}
-        </div>
-      </div>
-    )}
-
-    {status === "FAILED" && (
-      <div>
-        <div className="mb-2">
-          <StatusBadge tone="error" label="抽取失败" />
-        </div>
-        {cInfo?.causalLog && (
-          <div className="log-box is-error mb-3">
-            {cInfo.causalLog}
-          </div>
-        )}
-        <div className="card-actions">
-          {canExtract && (
-            <Button type="button" disabled={busy} onClick={handleDirectExtract}>
-              <RotateCcw size={14} aria-hidden="true" />重新抽取
-            </Button>
-          )}
-        </div>
-      </div>
-    )}
-
-    {status === "EXTRACTED_NO_CAUSAL" && (
-      <div>
-        <div className="mb-2">
-          <StatusBadge tone="neutral" label="已抽取（无因果）" />
-        </div>
-        <p className="muted text-sm leading-relaxed mb-3">
-          模型已完成抽取分析，未从该论文中提取出有效的因果声明。
-        </p>
-        <div className="card-actions">
-          {canExtract && (
-            <Button type="button" variant="outline" disabled={busy} onClick={handleDirectExtract}>
-              <RotateCcw size={14} aria-hidden="true" />重新抽取
-            </Button>
-          )}
-        </div>
-      </div>
-    )}
-
-    {status === "EXTRACTED" && (
-      <div>
-        <div className="small-facts mb-3">
-          <div><span>声明记录</span><strong className="tabular-nums">{summary.data?.claimRecordCount ?? cInfo?.claimCount ?? 0}</strong></div>
-          <div><span>标准关系</span><strong className="tabular-nums">{summary.data?.standardClaimCount ?? 0}</strong></div>
-          <div><span>变量数</span><strong className="tabular-nums">{summary.data?.variableCount ?? 0}</strong></div>
-        </div>
-        <div className="card-actions">
-          {workId && (
-            <Button asChild variant="outline">
-              <a href={paperClaimsPath(workId)}><Network size={14} aria-hidden="true" />查看论文因果声明</a>
-            </Button>
-          )}
-          {canExtract && (
-            <Button type="button" variant="outline" disabled={busy} onClick={handleDirectExtract}>
-              <RotateCcw size={14} aria-hidden="true" />重新抽取
-            </Button>
-          )}
-        </div>
-      </div>
-    )}
-
-    {reviewDraft && cInfo?.activeRunId && (
-      <Suspense fallback={null}>
-        <ReviewWorkbenchModal
-          drafts={[reviewDraft]}
-          onClose={() => setReviewDraft(null)}
-          onSubmit={async (drafts) => {
-            if (drafts[0]) {
-              await api(`/causal/runs/${encodeURIComponent(cInfo.activeRunId!)}/review`, {
-                method: "POST",
-                body: JSON.stringify({ claims: drafts[0].claims }),
-              })
-              causalStatusRes.reload()
-              summary.reload()
-            }
-          }}
-        />
-      </Suspense>
-    )}
-  </section>
-}
-
-function PaperHistory({ path, legacy }: { path: string; legacy: boolean }) {
-  const [page, setPage] = useState(0)
-  const [density] = useTableDensity()
-  const size = 20
-  const query = path + "/jobs" + params({ page, size })
-  const result = useQuery<Page<PaperJobRecord>>(query)
-  if (result.error) return <div className="p-5">
-    <Notice error>{result.error.message}</Notice>
-    <Button className="mt-3" variant="outline" onClick={result.reload}>重新加载</Button>
-  </div>
-  if (!result.data || result.dataPath !== query) return <Loading label="正在加载处理记录…" />
-  if (!result.data.total) return <Empty title={legacy ? "没有可查阅的新版任务" : "暂无处理记录"} />
-
-  return <>
-    <div className="table-scroll" tabIndex={0} role="region" aria-label="论文处理记录">
-      <table className="data-table" data-density={density}><thead><tr>
-        <th scope="col">任务</th><th scope="col">提交时间</th><th scope="col">状态</th><th scope="col">结果</th>
-      </tr></thead>
-        <tbody>{result.data.items.map((record) => <tr key={`${record.jobId}-${record.sequence}`}>
-          <td className="title-cell"><a href={jobPath(record.jobId)}>{jobKinds[record.kind]}</a></td>
-          <td className="table-date"><time dateTime={record.createdAt}>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })}</time></td>
-          <td><JobChip status={record.state} /></td>
-          <td className="result-cell">{record.message || "—"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div>
-    <Pagination page={page} size={size} total={result.data.total} change={setPage} />
-  </>
-}
-
-function Reader({ path, revision }: { path: string; revision: number }) {
-  const { canJob } = usePermissions()
-  const [page, setPage] = useState(0)
-  const size = 40
-  const blocks = useQuery<Page<PaperBlock>>(path + "/blocks" + params({ page, size, revision }))
-  if (blocks.error) return <div className="p-5"><Notice error>{blocks.error.message}</Notice></div>
-  if (!blocks.data) return <Loading label="正在加载全文…" />
-  if (!blocks.data.total) return <Empty title="还没有可阅读的全文">{canJob("PARSE") && "发起「开始解析」，解析成功后将自动发布结构化全文。"}</Empty>
-
-  const items = blocks.data.items
-  const headings = items.filter((block) => block.type === "title" && block.text)
-
-  return <>
-    <div className="reader-toolbar">
-      <span>已发布结构化全文</span>
-      <span className="mono">共 {blocks.data.total.toLocaleString()} 个内容块 · 本页 {items.length} 块</span>
-    </div>
-    <div className={"reader-shell" + (headings.length > 0 ? " has-outline" : "")}>
-      {headings.length > 0 && <nav className="reader-outline" aria-label="本页章节目录">
-        <div className="reader-outline-head"><ListTree size={14} aria-hidden="true" /><span>章节大纲</span></div>
-        <ul>
-          {headings.map((heading) => {
-            const level = Number(heading.attributes?.title_level ?? heading.attributes?.text_level ?? 1)
-            return <li key={heading.sequence} data-level={Math.min(Math.max(level, 1), 3)}>
-              <a href={"#block-" + heading.sequence} onClick={(event) => {
-                event.preventDefault()
-                document.getElementById("block-" + heading.sequence)?.scrollIntoView({ behavior: "smooth", block: "start" })
-              }}>{heading.text}</a>
-            </li>
-          })}
-        </ul>
-      </nav>}
-      <article className="reader-content">
-        {items.map((block) => <ReaderBlock key={block.sequence} path={path} block={block} />)}
-      </article>
-    </div>
-    <Pagination page={page} size={size} total={blocks.data.total} change={setPage} />
-  </>
-}
-
-function ReaderBlock({ path, block }: { path: string; block: PaperBlock }) {
-  const attrs = block.attributes ?? {}
-  const caption = textAttr(attrs, "table_caption", "image_caption", "caption")
-  const footnote = textAttr(attrs, "table_footnote", "image_footnote", "footnote")
-  const footnoteLabel = textAttr(attrs, "footnote_label")
-  const eqFormat = textAttr(attrs, "format")
-  const level = Number(attrs.title_level ?? attrs.text_level ?? 1)
-
-  return <section id={"block-" + block.sequence} className={"reader-block block-" + block.type}>
-    <span className="page-mark">页 {block.page + 1}</span>
-    {block.type === "title" ? (
-      level >= 2 ? <h4 className="reader-subheading">{block.text}</h4> : <h3>{block.text}</h3>
-    ) : block.type === "equation" ? (
-      <div className="block-equation-frame">
-        {eqFormat && <span className="block-kind-tag">{eqFormat}</span>}
-        {block.text && <code className="mono">{block.text}</code>}
-      </div>
-    ) : block.type === "footnote" ? (
-      <p className="block-footnote-text">
-        {footnoteLabel && <strong className="mono mr-1.5">[{footnoteLabel}]</strong>}
-        {block.text}
-      </p>
-    ) : block.type === "reference" ? (
-      <p className="block-reference-text">{block.text}</p>
-    ) : (
-      block.text && <p>{block.text}</p>
-    )}
-    {block.hasAsset && <figure className="reader-figure">
-      {caption && <figcaption className="reader-caption">{caption}</figcaption>}
-      <img loading="lazy" src={"/api" + path + "/blocks/" + block.sequence + "/asset"} alt={block.type === "table" ? "论文表格" : "论文图像"} />
-      {footnote && <div className="reader-figure-note">{footnote}</div>}
-    </figure>}
-  </section>
-}
-
-function textAttr(attrs: Record<string, unknown>, ...keys: string[]): string | null {
-  for (const key of keys) {
-    const value = attrs[key]
-    if (typeof value === "string" && value.trim()) return value.trim()
-    if (Array.isArray(value)) {
-      const joined = value.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).join(" ")
-      if (joined) return joined
-    }
-  }
-  return null
 }
