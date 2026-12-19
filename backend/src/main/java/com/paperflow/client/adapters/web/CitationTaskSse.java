@@ -117,12 +117,16 @@ final class CitationTaskSse implements AutoCloseable {
         }
 
         private void startDrainIfNeeded() {
-            boolean start;
+            boolean terminal;
             synchronized (this) {
-                start = !closed && !draining && !queue.isEmpty();
-                if (start) draining = true;
+                if (closed || draining || queue.isEmpty()) return;
+                draining = true;
+                terminal = completeQueued;
             }
-            if (start) submitDrain();
+            // Before open returns, Spring buffers the replay. Finish a closed history
+            // here so completion cannot race MVC's initialization of the emitter.
+            if (terminal) drain();
+            else submitDrain();
         }
 
         private void submitDrain() {
