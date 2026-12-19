@@ -73,7 +73,15 @@ class ServiceSettingsTest {
         store.rawJson = "{}";
         assertThat(service.snapshot().stored()).hasSize(2);
 
-        // 1. Configure DeepSeek Chat + SiliconFlow Embedding + custom MinerU port
+        configureRemoteModels(service, store, audit);
+        changeThinkingWithoutReplacingKeys(service);
+        switchToKeylessLocalModels(service);
+        assertThatThrownBy(() -> service.update("admin", new SettingsUpdate(
+                new MineruUpdate("ftp://bad-host:18002", "", 3600), null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private void configureRemoteModels(ServiceSettingsService service, InMemoryStore store, RecordingAudit audit) {
         ServiceSettings saved = service.update("admin", new SettingsUpdate(
                 new MineruUpdate("http://127.0.0.1:19002", "standard", 1800),
                 new CausalUpdate(true, "http://127.0.0.1:19003", "STANDARDIZED", 1500),
@@ -90,8 +98,9 @@ class ServiceSettingsTest {
         assertThat(audit.summaries.toString()).doesNotContain("vector-secret-1234");
         assertThat(store.rawJson).doesNotContain("sk-ds-secret9999").doesNotContain("sk-sf-secret8888");
         assertThat(audit.summaries.toString()).doesNotContain("sk-ds-secret9999").doesNotContain("sk-sf-secret8888");
+    }
 
-        // 2. Blank apiKey preserves existing secret when editing other fields
+    private void changeThinkingWithoutReplacingKeys(ServiceSettingsService service) {
         ServiceSettings kept = service.update("admin", new SettingsUpdate(
                 null, null,
                 new ChatUpdate("https://api.deepseek.com/v1", "deepseek-chat", "", false, true, "THINKING_OBJECT"),
@@ -100,8 +109,9 @@ class ServiceSettingsTest {
         assertThat(kept.vector().apiKey()).isEqualTo("vector-secret-1234");
         assertThat(kept.chat().enableThinking()).isTrue();
         assertThat(kept.chat().thinkingStyle()).isEqualTo(ThinkingStyle.THINKING_OBJECT);
+    }
 
-        // 3. Switching to keyless local model with clearApiKey=true removes secret
+    private void switchToKeylessLocalModels(ServiceSettingsService service) {
         ServiceSettings local = service.update("admin", new SettingsUpdate(
                 null, null,
                 new ChatUpdate("http://127.0.0.1:8000/v1", "Qwen3-32B", "", true, false, "AUTO"),
@@ -113,11 +123,6 @@ class ServiceSettingsTest {
         assertThat(local.vector().enabled()).isFalse();
         assertThat(local.chat().thinkingStyle().effectiveStyle(local.chat().baseUrl(), local.chat().model()))
                 .isEqualTo(ThinkingStyle.CHAT_TEMPLATE_KWARGS);
-
-        // 4. Rejects invalid URL
-        assertThatThrownBy(() -> service.update("admin", new SettingsUpdate(
-                new MineruUpdate("ftp://bad-host:18002", "", 3600), null, null, null)))
-                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static final class InMemoryStore implements ServiceSettingsStore {

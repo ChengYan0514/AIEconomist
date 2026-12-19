@@ -32,18 +32,26 @@ class RemoteCausalStoreTest {
                 new NamedCountRow("W2", 0L),
                 new NamedCountRow("W3", 7L)
         ));
+        assertValidSnapshot(facts);
+        PaperMapper mapper = mock(PaperMapper.class);
+        var store = new RemoteCausalPaperStore(mapper, facts);
+        assertDetailAndPageUseScopedCounts(facts, mapper, store);
+        assertFilteredPageSharesSnapshot(mapper, store);
+    }
+
+    private void assertValidSnapshot(CausalFactReader facts) {
         var snapshot = CausalClaimSnapshot.from(facts);
         assertThat(snapshot.workIds()).containsExactly("W1", "W3");
         assertThat(snapshot.counts()).containsExactly(3L, 7L);
+    }
 
-        PaperMapper mapper = mock(PaperMapper.class);
+    private void assertDetailAndPageUseScopedCounts(CausalFactReader facts, PaperMapper mapper, RemoteCausalPaperStore store) {
         var basePaper = new PaperDetail(new Paper("p1", false, "S1", "J", 2024, "Title", "Alice", null, null, null,
                 "a.pdf", "v2/a.pdf", "PDF", 10L, 1, 1, false, "W1", null, null, OffsetDateTime.now()),
                 PaperStatus.PUBLISHED, CausalStatus.NOT_EXTRACTED, 0, null, null, null);
         when(mapper.getWithClaims("s", "p1", CausalClaimSnapshot.EMPTY)).thenReturn(basePaper);
         when(facts.findPaperSummary("W1")).thenReturn(new PaperSummaryRow(3L, 2L, 3L));
 
-        var store = new RemoteCausalPaperStore(mapper, facts);
         var loaded = store.get("s", "p1");
         assertThat(loaded.causalStatus()).isEqualTo(CausalStatus.EXTRACTED);
         assertThat(loaded.causalClaimCount()).isEqualTo(3);
@@ -56,7 +64,9 @@ class RemoteCausalStoreTest {
         assertThat(page.items()).extracting(PaperDetail::causalClaimCount).containsExactly(5, 5);
         verify(facts).paperClaimCounts(List.of("W1"));
         verify(mapper).countWithClaims(plainFilter, CausalClaimSnapshot.EMPTY);
+    }
 
+    private void assertFilteredPageSharesSnapshot(PaperMapper mapper, RemoteCausalPaperStore store) {
         var causalFilter = new PaperFilter(null, null, null, null, null, CausalStatus.EXTRACTED, false);
         store.list("s", causalFilter, 0, 20);
         ArgumentCaptor<CausalClaimSnapshot> captor = ArgumentCaptor.forClass(CausalClaimSnapshot.class);
