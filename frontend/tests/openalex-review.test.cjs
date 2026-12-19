@@ -129,7 +129,7 @@ test("数据维护员从 OpenAlex 导入走到任务复核，可暂缓并用已�
   })
   await page.reload()
   review = await openReview(page)
-  assert.deepEqual(await field(review, "出版来源").allTextContents(), ["S124", "旧任务未记录出版来源"])
+  assert.deepEqual(await field(review, "出版来源").allTextContents(), ["Journal of Urban Economics（S124）", "旧任务未记录出版来源"])
   await review.getByRole("button", { name: "确认关联" }).click()
   await review.getByRole("alert").filter({ hasText: "候选已变化，请重新匹配" }).waitFor()
   assert.equal(await review.getByRole("link", { name: "查看论文" }).getAttribute("href"), movedPath)

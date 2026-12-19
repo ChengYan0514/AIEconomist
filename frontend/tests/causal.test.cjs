@@ -55,9 +55,9 @@ test("登录页仅展示居中登录模块，且管理员可在因果知识图�
   await page.getByRole("heading", { name: "Legacy paper", exact: true }).waitFor()
   await page.getByText("声明明细", { exact: true }).waitFor()
   await page.getByRole("link", { name: /打开本地论文详情/ }).click()
-  await page.getByRole("heading", { name: "因果知识图谱", exact: true }).waitFor()
+  await page.getByRole("heading", { name: "因果声明 (04 LLM因果抽取)", exact: true }).waitFor()
   await page.getByRole("link", { name: "查看论文因果声明" }).waitFor()
-  await page.getByRole("link", { name: "发起因果抽取" }).waitFor()
+  await page.getByRole("button", { name: "重新抽取" }).waitFor()
 
   // 领域分析与因果抽取
   await page.getByRole("link", { name: "领域分析", exact: true }).click()
