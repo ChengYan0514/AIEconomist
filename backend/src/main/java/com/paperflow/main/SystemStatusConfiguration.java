@@ -9,6 +9,8 @@ import com.paperflow.adapters.persistence.DatabaseStatus;
 import com.paperflow.job.JobTargets;
 import com.paperflow.main.CausalConfiguration.CausalDatabase;
 import com.paperflow.settings.ServiceSettingsService;
+import com.paperflow.settings.ThinkingStyle;
+import com.paperflow.systemstatus.CausalModelProbe;
 import com.paperflow.systemstatus.ConfigurationOverview;
 import com.paperflow.systemstatus.SystemStatus;
 import com.paperflow.systemstatus.SystemStatus.Probe;
@@ -63,6 +65,8 @@ class SystemStatusConfiguration {
                 new Probe(CAUSAL_DATABASE, () -> database.checkCausal(causalDb.dataSource()), "因果事实表可读", "因果库不可用或缺少必需表", "因果库查询超时"),
                 new Probe(CAUSAL_ENGINE, causalExtractor::checkHealth, "抽取引擎响应正常", "抽取引擎不可用", "抽取引擎连接超时",
                         () -> settings.current().causal().enabled(), "因果抽取未启用"),
+                Probe.diagnostic(CAUSAL_CHAT_MODEL, () -> CausalModelProbe.checkChat(settings.current())),
+                Probe.diagnostic(CAUSAL_EMBEDDING_MODEL, () -> CausalModelProbe.checkEmbedding(settings.current())),
                 new Probe(MILVUS, index::checkSchema, "集合与索引检查通过", "Milvus 集合不可用", "Milvus 查询超时",
                         () -> settings.current().vector().enabled(), "全文向量化未启用"),
                 new Probe(VECTOR_EMBEDDING, () -> compatibility.require(settings.current().vector()),
@@ -79,11 +83,19 @@ class SystemStatusConfiguration {
             if (multipart.getMaxFileSize() >= 0) limit = multipart.getMaxFileSize();
             if (multipart.getMaxRequestSize() >= 0) limit = Math.min(limit, multipart.getMaxRequestSize());
         }
-        var currentCausal = settings.current().causal();
+        var current = settings.current();
+        var currentCausal = current.causal();
+        var chat = current.chat();
+        var embedding = current.embedding();
         return new SystemStatus.Configuration(build.getVersion(), Math.min(limit, FileStorage.MAX_PDF_BYTES),
                 Math.min(limit, FileStorage.MAX_ZIP_BYTES), JobTargets.MAX_TARGETS,
                 currentCausal.enabled(), currentCausal.defaultMode().name(), causal.maxBatchTargets(),
-                settings.current().vector().enabled(), vector.collection(), settings.current().vector().model(),
+                chat.model(), chat.baseUrl(), !chat.apiKey().isBlank(),
+                ThinkingStyle.isLocalUrl(chat.baseUrl()), chat.enableThinking(),
+                chat.thinkingStyle().effectiveStyle(chat.baseUrl(), chat.model()).name(),
+                embedding.model(), embedding.baseUrl(), !embedding.apiKey().isBlank(),
+                ThinkingStyle.isLocalUrl(embedding.baseUrl()),
+                current.vector().enabled(), vector.collection(), current.vector().model(),
                 VectorOptions.DIMENSION);
     }
 }

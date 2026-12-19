@@ -62,11 +62,16 @@ class SystemStatusHttpTest {
             assertThat(checkMap.get(dep).path("state").asText()).isEqualTo("HEALTHY");
         }
         assertThat(checkMap.get("CAUSAL_ENGINE").path("state").asText()).isEqualTo("NOT_CHECKED");
+        assertThat(checkMap.get("CAUSAL_CHAT_MODEL").path("state").asText()).isEqualTo("NOT_CHECKED");
+        assertThat(checkMap.get("CAUSAL_EMBEDDING_MODEL").path("state").asText()).isEqualTo("NOT_CHECKED");
         assertThat(checkMap.get("MILVUS").path("state").asText()).isEqualTo("NOT_CHECKED");
         assertThat(checkMap.get("VECTOR_EMBEDDING").path("state").asText()).isEqualTo("NOT_CHECKED");
         var config = response.path("configuration");
         assertKeys(config, "version", "maxOriginalBytes", "maxZipBytes", "maxJobTargets",
                 "causalEnabled", "causalDefaultMode", "causalMaxBatchTargets",
+                "causalChatModel", "causalChatBaseUrl", "causalChatApiKeyConfigured", "causalChatLocal",
+                "causalChatEnableThinking", "causalChatThinkingStyle",
+                "causalEmbeddingModel", "causalEmbeddingBaseUrl", "causalEmbeddingApiKeyConfigured", "causalEmbeddingLocal",
                 "vectorEnabled", "vectorCollectionName", "vectorModel", "vectorDimension");
         assertThat(config.path("version").asText()).matches("\\d+\\.\\d+\\.\\d+.*");
         assertThat(config.path("maxOriginalBytes").asLong()).isEqualTo(104857600);
@@ -179,7 +184,8 @@ class SystemStatusHttpTest {
             assertThat(result.put(check.path("dependency").asText(), check)).isNull();
         });
         assertThat(result.keySet()).containsExactlyInAnyOrder(
-                "POSTGRESQL", "MINERU", "STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE", "CAUSAL_ENGINE", "MILVUS", "VECTOR_EMBEDDING");
+                "POSTGRESQL", "MINERU", "STORAGE", "OPENALEX_SNAPSHOT", "CAUSAL_DATABASE", "CAUSAL_ENGINE",
+                "CAUSAL_CHAT_MODEL", "CAUSAL_EMBEDDING_MODEL", "MILVUS", "VECTOR_EMBEDDING");
         return result;
     }
 

@@ -436,7 +436,7 @@ paths:
     get:
       operationId: checkSystemStatus
       description: >-
-        仅系统管理员可用。每次请求先通过数据库重新校验会话与权限，再独立检查八项依赖。
+        仅系统管理员可用。每次请求先通过数据库重新校验会话与权限，再独立检查十项依赖（含因果大模型配置轻量检查，不消耗模型额度）。
         进入检查后，某项不可用时仍返回其余结果。若数据库不可用导致会话无法校验，请求失败，
         页面保留上次结果及检查时间，并提示刷新失败。响应禁止缓存。
       responses:
@@ -1557,14 +1557,35 @@ components:
       properties:
         checks:
           type: array
-          minItems: 8
-          maxItems: 8
+          minItems: 10
+          maxItems: 10
           description: 每项依赖恰好返回一个结果。
           items: {$ref: '#/components/schemas/DependencyCheck'}
         configuration:
           type: object
           additionalProperties: false
-          required: [version, maxOriginalBytes, maxZipBytes, maxJobTargets, causalEnabled, causalDefaultMode, causalMaxBatchTargets, vectorEnabled, vectorCollectionName, vectorModel, vectorDimension]
+          required:
+            - version
+            - maxOriginalBytes
+            - maxZipBytes
+            - maxJobTargets
+            - causalEnabled
+            - causalDefaultMode
+            - causalMaxBatchTargets
+            - causalChatModel
+            - causalChatBaseUrl
+            - causalChatApiKeyConfigured
+            - causalChatLocal
+            - causalChatEnableThinking
+            - causalChatThinkingStyle
+            - causalEmbeddingModel
+            - causalEmbeddingBaseUrl
+            - causalEmbeddingApiKeyConfigured
+            - causalEmbeddingLocal
+            - vectorEnabled
+            - vectorCollectionName
+            - vectorModel
+            - vectorDimension
           properties:
             version: {type: string, description: 当前应用的构建版本}
             maxOriginalBytes: {type: integer, format: int64, minimum: 0}
@@ -1573,6 +1594,16 @@ components:
             causalEnabled: {type: boolean}
             causalDefaultMode: {type: string, enum: [RAW, STANDARDIZED]}
             causalMaxBatchTargets: {type: integer, minimum: 1}
+            causalChatModel: {type: string, description: 当前生效的因果对话模型名称，未配置时为空串}
+            causalChatBaseUrl: {type: string, description: 当前生效的因果对话模型 API 地址，未配置时为空串}
+            causalChatApiKeyConfigured: {type: boolean, description: 因果对话模型是否已配置 API Key}
+            causalChatLocal: {type: boolean, description: 因果对话模型地址是否指向本地或内网服务}
+            causalChatEnableThinking: {type: boolean, description: 因果对话模型是否开启思考模式}
+            causalChatThinkingStyle: {type: string, description: 当前生效的思考模式协议名称}
+            causalEmbeddingModel: {type: string, description: 当前生效的因果嵌入模型名称，未配置时为空串}
+            causalEmbeddingBaseUrl: {type: string, description: 当前生效的因果嵌入模型 API 地址，未配置时为空串}
+            causalEmbeddingApiKeyConfigured: {type: boolean, description: 因果嵌入模型是否已配置 API Key}
+            causalEmbeddingLocal: {type: boolean, description: 因果嵌入模型地址是否指向本地或内网服务}
             vectorEnabled: {type: boolean}
             vectorCollectionName: {type: string}
             vectorModel: {type: string}
@@ -1584,7 +1615,7 @@ components:
       properties:
         dependency:
           type: string
-          enum: [POSTGRESQL, MINERU, STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE, MILVUS, VECTOR_EMBEDDING]
+          enum: [POSTGRESQL, MINERU, STORAGE, OPENALEX_SNAPSHOT, CAUSAL_DATABASE, CAUSAL_ENGINE, CAUSAL_CHAT_MODEL, CAUSAL_EMBEDDING_MODEL, MILVUS, VECTOR_EMBEDDING]
         state: {type: string, enum: [HEALTHY, UNAVAILABLE, NOT_CHECKED]}
         checkedAt: {type: [string, 'null'], format: date-time, description: 取得结果的时间。未检查时为空。}
         message: {type: string, description: 固定的简短说明，不包含部署配置或底层异常文本。}

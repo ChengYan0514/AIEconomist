@@ -70,6 +70,12 @@ public enum ThinkingStyle {
         return merged;
     }
 
+    public static boolean isLocalUrl(String baseUrl) {
+        URI parsed = tryParse(baseUrl);
+        String host = parsed != null && parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
+        return isLocalHost(host);
+    }
+
     private static URI tryParse(String raw) {
         if (raw == null || raw.isBlank()) return null;
         try { return URI.create(raw.strip()); } catch (Exception ignored) { return null; }

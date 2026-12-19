@@ -242,9 +242,9 @@ S123,2024,Example paper,Alice;Bob,files/paper.pdf
 
 ## 系统状态
 
-仅系统管理员可请求 `GET /api/system-status`。每次请求先通过数据库重新校验会话与权限，再检查 PostgreSQL 应用查询、MinerU 健康接口、本地文件存储的读写、配置的 OpenAlex 快照必需表、因果知识库，以及启用时的因果抽取引擎、Milvus 和全文向量嵌入服务。每项检查最多等待 2 秒。进入检查后，单项故障仍返回 `200` 和其他检查结果。数据库不可用导致会话无法校验时，服务器返回 `500`，JSON 包含 `timestamp`、`status`、`error` 和 `path`。页面保留上次结果及检查时间，并提示刷新失败。响应禁止缓存。
+仅系统管理员可请求 `GET /api/system-status`。每次请求先通过数据库重新校验会话与权限，再检查 PostgreSQL 应用查询、MinerU 健康接口、本地文件存储的读写、配置的 OpenAlex 快照必需表、因果知识库，以及启用时的因果抽取引擎、因果对话大模型配置、因果嵌入模型配置、Milvus 和全文向量嵌入服务（因果大模型检查仅做零额度轻量配置校验，真实推理连通测试由「服务配置」按需触发）。每项检查最多等待 2 秒。进入检查后，单项故障仍返回 `200` 和其他检查结果。数据库不可用导致会话无法校验时，服务器返回 `500`，JSON 包含 `timestamp`、`status`、`error` 和 `path`。页面保留上次结果及检查时间，并提示刷新失败。响应禁止缓存。
 
-`checks` 中的每项包含 `dependency`、`state`、`checkedAt` 和固定的简短 `message`。状态可为 `HEALTHY`、`UNAVAILABLE` 或 `NOT_CHECKED`。已检查的结果包含 ISO 8601 时间。有效配置 `configuration` 包含应用构建版本 `version`、有效的单个原件和 ZIP 上传上限 `maxOriginalBytes`、`maxZipBytes`（以字节计），以及任务论文目标上限 `maxJobTargets` 和向量配置摘要（`vectorEnabled`、`vectorCollectionName`、`vectorModel`、`vectorDimension`）。上传上限取表单请求、文件和业务限制的最小值。表单字段和边界也计入请求大小。
+`checks` 中的每项包含 `dependency`、`state`、`checkedAt` 和固定的简短 `message`。状态可为 `HEALTHY`、`UNAVAILABLE` 或 `NOT_CHECKED`。已检查的结果包含 ISO 8601 时间。有效配置 `configuration` 包含应用构建版本 `version`、有效的单个原件和 ZIP 上传上限 `maxOriginalBytes`、`maxZipBytes`（以字节计）、任务论文目标上限 `maxJobTargets`，因果抽取与大模型配置摘要（`causalEnabled`、`causalDefaultMode`、`causalMaxBatchTargets`、`causalChatModel`、`causalChatBaseUrl`、`causalChatApiKeyConfigured`、`causalChatLocal`、`causalChatEnableThinking`、`causalChatThinkingStyle`、`causalEmbeddingModel`、`causalEmbeddingBaseUrl`、`causalEmbeddingApiKeyConfigured`、`causalEmbeddingLocal`），以及向量配置摘要（`vectorEnabled`、`vectorCollectionName`、`vectorModel`、`vectorDimension`）。上传上限取表单请求、文件和业务限制的最小值。表单字段和边界也计入请求大小。
 
 ## 审计日志
 
