@@ -3906,6 +3906,7 @@ a.overview-cell:hover .overview-arrow { transform: translate(2px, -2px); color: 
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .detail-aside { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-header { flex-wrap: wrap; align-items: flex-start; }
+  .section-actions { max-width: 100%; }
   .job-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .job-overview-cell:nth-child(2n) { border-right: 0; }
   .job-overview-cell:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
