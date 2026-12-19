@@ -7,8 +7,8 @@ import re
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
-TERMINAL = {"SUCCEEDED": "terminal", "FAILED": "error", "CANCELLED": "cancelled"}
-HISTORY_SIZE = 32
+from .run_state import RunConflict, RunDataNotFound
+
 HEARTBEAT_SECONDS = 10
 PROGRESS_SECONDS = 0.25
 
@@ -20,27 +20,6 @@ def parse_cursor(last_id, cursor):
     if not re.fullmatch(r"[0-9]{1,18}", value):
         raise HTTPException(status_code=400, detail="Invalid event cursor")
     return int(value)
-
-
-def append_event(state, snapshot):
-    # The journal stores compact status notifications. Result payloads are fetched via GET.
-    snapshot = {key: value for key, value in snapshot.items() if key != "result"}
-    history = state.setdefault("events", [])
-    previous = history[-1] if history else None
-    if previous and (previous["event"] in TERMINAL.values() or previous["data"] == snapshot):
-        return False
-    history.append({"id": previous["id"] + 1 if previous else 1,
-                    "event": TERMINAL.get(snapshot["status"], "progress"), "data": snapshot})
-    state["events"] = history[-HISTORY_SIZE:]
-    return True
-
-
-def after(history, cursor):
-    if cursor is None:
-        return history[-1:]
-    if cursor < history[0]["id"] - 1 or cursor > history[-1]["id"]:
-        raise HTTPException(status_code=409, detail="EVENT_HISTORY_UNAVAILABLE")
-    return [item for item in history if item["id"] > cursor]
 
 
 async def stream(manager, run_id, cursor, pending, finished):
@@ -71,7 +50,7 @@ async def stream(manager, run_id, cursor, pending, finished):
             wake.clear()
             try:
                 pending, finished = await run_in_threadpool(manager.event_replay, run_id, cursor)
-            except HTTPException:
+            except (RunConflict, RunDataNotFound):
                 return  # next connection receives the HTTP replay error
     finally:
         manager.unsubscribe(run_id, notify)

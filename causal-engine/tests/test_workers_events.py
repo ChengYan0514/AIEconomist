@@ -254,7 +254,7 @@ class EventTransportTest(unittest.TestCase):
         path = f"/v1/runs/{run}/events"
         root = self.manager.runs_dir / run
         wait_for(lambda: self.manager.status(run)["status"] == "RUNNING")
-        with patch("engine.run_events.HISTORY_SIZE", 3):
+        with patch("engine.run_state.HISTORY_SIZE", 3):
             for phase in ("STAGE0", "STAGE1", "NORMALIZE", "MAP"):
                 (root / "progress.json").write_text(json.dumps({"phase": phase}))
                 self.manager.event_replay(run, None)
